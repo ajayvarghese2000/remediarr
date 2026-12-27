@@ -1,5 +1,5 @@
 import logging
-from typing import Any, Dict, Optional, Tuple, List
+from typing import Any, Dict, Optional, List
 import httpx
 
 from app.config import env_alias
@@ -11,6 +11,13 @@ API_KEY = env_alias("SEERR_API_KEY", "JELLYSEERR_API_KEY")
 PREFIX = env_alias("SEERR_BOT_COMMENT_PREFIX", "JELLYSEERR_BOT_COMMENT_PREFIX", "[Remediarr]")
 
 _headers = {"X-Api-Key": API_KEY} if API_KEY else {}
+
+def configure_primary(url: str, key: str) -> None:
+    """Update the primary connection between webhook dispatches."""
+    global BASE, API_KEY, _headers
+    BASE, API_KEY = url, key
+    _headers = {"X-Api-Key": key}
+
 
 _client: Optional[httpx.AsyncClient] = None
 def _client_lazy() -> httpx.AsyncClient:

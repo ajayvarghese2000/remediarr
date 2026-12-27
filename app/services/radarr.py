@@ -3,6 +3,8 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from app.services import arr_history as H
+from app.services import search_journal
+from app.config import cfg
 from app.services import arr_instances as I
 
 log = logging.getLogger("remediarr")
@@ -27,6 +29,11 @@ def instances() -> Dict[int, I.ArrInstance]:
     return _INSTANCES
 
 
+def configure_primary(url: str, key: str) -> None:
+    """Update the primary connection between webhook dispatches."""
+    _INSTANCES[0] = I.ArrInstance(0, url + "/api/v3", {"X-Api-Key": key}, _INSTANCES[0].timeout)
+
+
 _client: Optional[httpx.AsyncClient] = None
 def _client_lazy() -> httpx.AsyncClient:
     # Shared across all instances — see sonarr.py's _client_lazy for why this
@@ -49,6 +56,11 @@ async def delete_moviefiles(movie_id: int, instance: int = 0) -> int:
     r = await _client_lazy().get(f"{inst.base}/moviefile", headers=inst.headers, params={"movieId": movie_id})
     r.raise_for_status()
     files = r.json() or []
+    if files or cfg.CLEANUP_QUEUE:
+        search_journal.prepare("radarr", inst, movie_id)
+    if cfg.CLEANUP_QUEUE and not cfg.SEARCH_ONLY:
+        from app.services.download_queue import cleanup
+        await cleanup("radarr", inst, movie_id)
     removed = 0
     for f in files:
         fid = f.get("id")
@@ -65,6 +77,7 @@ async def trigger_search_movie(movie_id: int, instance: int = 0) -> None:
     body = {"name": "MoviesSearch", "movieIds": [movie_id]}
     r = await _client_lazy().post(f"{inst.base}/command", headers=inst.headers, json=body)
     r.raise_for_status()
+    search_journal.accepted(inst, movie=movie_id)
 
 async def _history_for_movie(movie_id: int, instance: int = 0) -> List[Dict[str, Any]]:
     inst = _instance(instance)

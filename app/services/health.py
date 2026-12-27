@@ -68,6 +68,9 @@ async def sonarr_ok() -> Dict[str, Tuple[bool, str]]:
     SONARR_URL_1 -> "sonarr_1", ...)."""
     results: Dict[str, Tuple[bool, str]] = {}
     for index, inst in sonarr.instances().items():
+        if cfg.WEB_UI_TOKEN and not inst.headers:
+            results[_label("sonarr", index)] = True, "disabled"
+            continue
         async def _check(inst=inst):
             url = inst.base.rstrip("/") + "/system/status"
             return await _ping_json(url, inst.headers)
@@ -79,6 +82,9 @@ async def radarr_ok() -> Dict[str, Tuple[bool, str]]:
     """Health-check every configured Radarr instance. Same shape as sonarr_ok()."""
     results: Dict[str, Tuple[bool, str]] = {}
     for index, inst in radarr.instances().items():
+        if cfg.WEB_UI_TOKEN and not inst.headers:
+            results[_label("radarr", index)] = True, "disabled"
+            continue
         async def _check(inst=inst):
             url = inst.base.rstrip("/") + "/system/status"
             return await _ping_json(url, inst.headers)

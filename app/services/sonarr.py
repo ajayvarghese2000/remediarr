@@ -3,6 +3,8 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from app.services import arr_history as H
+from app.services import search_journal
+from app.config import cfg
 from app.services import arr_instances as I
 
 log = logging.getLogger("remediarr")
@@ -25,6 +27,11 @@ def instances() -> Dict[int, I.ArrInstance]:
     callers outside this module (e.g. health checks) that need to iterate
     every configured instance rather than resolve a single one."""
     return _INSTANCES
+
+
+def configure_primary(url: str, key: str) -> None:
+    """Update the primary connection between webhook dispatches."""
+    _INSTANCES[0] = I.ArrInstance(0, url + "/api/v3", {"X-Api-Key": key}, _INSTANCES[0].timeout)
 
 
 _client: Optional[httpx.AsyncClient] = None
@@ -73,8 +80,19 @@ async def delete_episodefiles(series_id: int, episode_ids: List[int], instance: 
         efid = (by_id.get(eid) or {}).get("episodeFileId")
         if efid:
             file_ids.append(efid)
+    if cfg.WEB_UI_TOKEN and any(
+        ep.get("episodeFileId") in file_ids and ep.get("id") not in episode_ids for ep in eps
+    ):
+        raise ValueError("The file includes an episode outside this request.")
+    if file_ids or cfg.CLEANUP_QUEUE:
+        seasons = {by_id[eid].get("seasonNumber") for eid in episode_ids if eid in by_id}
+        season = seasons.pop() if len(seasons) == 1 else None
+        search_journal.prepare("sonarr", inst, series_id, episode_ids, season=season)
+    if cfg.CLEANUP_QUEUE and not cfg.SEARCH_ONLY:
+        from app.services.download_queue import cleanup
+        await cleanup("sonarr", inst, series_id, episode_ids)
     removed = 0
-    for fid in file_ids:
+    for fid in dict.fromkeys(file_ids):
         dr = await _client_lazy().delete(f"{inst.base}/episodefile/{fid}", headers=inst.headers)
         if dr.status_code in (200, 202, 204):
             removed += 1
@@ -88,27 +106,19 @@ async def trigger_episode_search(episode_ids: List[int], instance: int = 0) -> N
     body = {"name": "EpisodeSearch", "episodeIds": episode_ids}
     r = await _client_lazy().post(f"{inst.base}/command", headers=inst.headers, json=body)
     r.raise_for_status()
+    search_journal.accepted(inst, episodes=episode_ids)
 
 async def delete_all_episodefiles_for_season(series_id: int, season: int, instance: int = 0) -> int:
-    inst = _instance(instance)
-    eps = await list_episodes(series_id, instance)
-    file_ids = [
-        e["episodeFileId"] for e in eps
-        if e.get("seasonNumber") == season and e.get("episodeFileId")
-    ]
-    removed = 0
-    for fid in file_ids:
-        dr = await _client_lazy().delete(f"{inst.base}/episodefile/{fid}", headers=inst.headers)
-        if dr.status_code in (200, 202, 204):
-            removed += 1
-    log.info("Series %s season %s delete_all_episodefiles: removed=%s", series_id, season, removed)
-    return removed
+    episode_ids = await get_all_episode_ids_for_season(series_id, season, instance)
+    return await delete_episodefiles(series_id, episode_ids, instance)
+
 
 async def trigger_season_search(series_id: int, season: int, instance: int = 0) -> None:
     inst = _instance(instance)
     body = {"name": "SeasonSearch", "seriesId": series_id, "seasonNumber": season}
     r = await _client_lazy().post(f"{inst.base}/command", headers=inst.headers, json=body)
     r.raise_for_status()
+    search_journal.accepted(inst, season=(series_id, season))
 
 async def get_seasons_with_files(series_id: int, instance: int = 0) -> set[int]:
     """Return the set of season numbers (excluding season 0/specials) that

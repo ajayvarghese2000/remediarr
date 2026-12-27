@@ -4,3 +4,7 @@ __pycache__/
 *.env
 .env
 .pytest_cache/
+
+# Local web UI configuration (includes secrets)
+/data/
+/.venv/

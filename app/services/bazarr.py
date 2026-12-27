@@ -1,6 +1,5 @@
-import os
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 import httpx
 from app.config import cfg
 
@@ -20,6 +19,13 @@ API = f"{BASE}/api"
 KEY = cfg.BAZARR_API_KEY or ""
 HEADERS = {"X-API-KEY": KEY} if KEY else {}
 TIMEOUT = cfg.BAZARR_HTTP_TIMEOUT
+
+def configure_primary(url: str, key: str) -> None:
+    """Update the primary connection between webhook dispatches."""
+    global BASE, API, KEY, HEADERS
+    BASE, API, KEY = url, url + "/api", key
+    HEADERS = {"X-API-KEY": key} if key else {}
+
 
 _client: Optional[httpx.AsyncClient] = None
 def _client_lazy() -> httpx.AsyncClient:

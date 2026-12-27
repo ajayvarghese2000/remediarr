@@ -11,3 +11,6 @@ __pycache__/
 .env.*
 docker-compose*.yml
 .DS_Store
+
+data/
+.venv/

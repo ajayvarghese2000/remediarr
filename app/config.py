@@ -5,8 +5,11 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
+from dotenv import dotenv_values, load_dotenv
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.services.secrets import load_secret_files
 
 
 def env_alias(new_name: str, old_name: str, default: str = "") -> str:
@@ -58,6 +61,19 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     APP_HOST: str = "0.0.0.0"
     APP_PORT: int = 8189
+
+    # Management routes are absent unless explicitly enabled.
+    WEB_UI_TOKEN: Optional[str] = Field(default=None, repr=False, exclude=True)
+    WEB_UI_DIR: Path = Path("data")
+    WEB_UI_REVIEW: bool = False
+    WEB_UI_PENDING_DAYS: int = Field(default=7, ge=1, le=90)
+    SEARCH_ONLY: bool = False
+    CLEANUP_QUEUE: bool = False
+    ISSUE_TYPES: str = "1,2,3,4"
+
+    # Values consumed directly by the webhook matcher.
+    QUALITY_4K_KEYWORDS: Optional[str] = None
+    QUALITY_STANDARD_KEYWORDS: Optional[str] = None
 
     # ===== Webhook security =====
     WEBHOOK_SHARED_SECRET: Optional[str] = None   # HMAC "sha256=<hex>" in X-Jellyseerr-Signature
@@ -146,4 +162,39 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
 
-cfg = Settings()
+def _load_settings() -> Settings:
+    # The service clients and keyword lists also read os.environ directly.
+    local = dotenv_values(".env")
+    if any(os.getenv(k, local.get(k)) for k in ("WEB_UI_TOKEN", "WEB_UI_TOKEN_FILE")):
+        load_dotenv(".env")
+    load_secret_files()
+    token = os.getenv("WEB_UI_TOKEN")
+    if not token:
+        return Settings()
+
+    try:
+        allowed = sorted({int(x) for x in os.getenv("ISSUE_TYPES", "1,2,3,4").split(",")})
+        if not set(allowed) <= {1, 2, 3, 4}:
+            raise ValueError
+    except ValueError:
+        raise RuntimeError("ISSUE_TYPES must be a comma-separated list from 1 to 4.") from None
+    if len(token) < 24 or not token.isascii() or not token.isprintable() or " " in token:
+        raise RuntimeError("WEB_UI_TOKEN must contain at least 24 printable ASCII characters without spaces.")
+
+    # Permit an unconfigured start only in UI mode. Webhooks stay gated until
+    # Seerr and at least one media manager have credentials.
+    defaults = {"ISSUE_TYPES": ",".join(map(str, allowed))}
+    for service in ("SEERR", "SONARR", "RADARR"):
+        for field in ("URL", "API_KEY"):
+            name = f"{service}_{field}"
+            if not os.getenv(name) and not (service == "SEERR" and os.getenv(f"JELLYSEERR_{field}")):
+                defaults[name] = ""
+    if any(v == "" for v in defaults.values()):
+        if "WEB_UI_REVIEW" not in os.environ:
+            defaults["WEB_UI_REVIEW"] = True
+        if defaults.get("WEB_UI_REVIEW") and "ISSUE_TYPE_AS_BUCKET" not in os.environ:
+            defaults["ISSUE_TYPE_AS_BUCKET"] = True
+    return Settings(_env_file=None, **defaults)
+
+
+cfg = _load_settings()
