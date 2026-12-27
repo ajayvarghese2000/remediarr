@@ -2,9 +2,11 @@
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 import re
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -14,7 +16,9 @@ from app.web.services import validate_url
 _ISSUE_EVENTS = 256 | 512 | 2048  # ISSUE_CREATED, ISSUE_COMMENT and ISSUE_REOPENED
 # Seerr's server/lib/settings/index.ts stores this template as base64. The API
 # returns JSON text. Compare canonical JSON so formatting changes are harmless.
-_SEERR_TEMPLATE = "1ce228567b6a8806accd094cbc3395d70d2f79abfcd2e29cc228e5d5faba4526"
+_INITIAL_TEMPLATE = "1ce228567b6a8806accd094cbc3395d70d2f79abfcd2e29cc228e5d5faba4526"
+# Seerr's Reset to Default button uses the newer template in static/seerr-payload.json.
+_RESET_TEMPLATE = "708af86bd6e99e5eae3186add6dedbb7e6deac6007a075622ca607f661573e8e"
 _MESSAGES = {
     "ready": "The existing webhook matches this connection.",
     "missing": "No webhook is configured.",
@@ -44,21 +48,24 @@ class _Target:
         )
 
 
-def _stock_template(value: object) -> bool:
+def _template_digest(value: object) -> str | None:
     if not isinstance(value, str):
-        return False
+        return None
     try:
         canonical = json.dumps(json.loads(value), sort_keys=True, separators=(",", ":"))
     except (ValueError, RecursionError):
-        return False
-    return hashlib.sha256(canonical.encode()).hexdigest() == _SEERR_TEMPLATE
+        return None
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def _seerr_status(data: dict, target: _Target) -> str:
     if not isinstance(data, dict):
         return "review"
     options = data.get("options")
-    if not isinstance(options, dict) or not _stock_template(options.get("jsonPayload")):
+    if not isinstance(options, dict):
+        return "review"
+    template = _template_digest(options.get("jsonPayload"))
+    if template not in (_INITIAL_TEMPLATE, _RESET_TEMPLATE):
         return "review"
     if data.keys() - {"enabled", "embedPoster", "types", "options"} or options.keys() - {
         "webhookUrl",
@@ -68,7 +75,9 @@ def _seerr_status(data: dict, target: _Target) -> str:
         "supportVariables",
     }:
         return "review"
-    if data.get("embedPoster") is not True or options.get("supportVariables", False) is not False:
+    # A manual save can omit embedPoster. Only the untouched server defaults
+    # qualify for automatic creation, even when a disabled webhook has no URL.
+    if data.get("embedPoster", True) is not True or options.get("supportVariables", False) is not False:
         return "review"
     url = options.get("webhookUrl")
     auth = options.get("authHeader", "")
@@ -77,6 +86,8 @@ def _seerr_status(data: dict, target: _Target) -> str:
         return "review"
     if (
         data.get("enabled") is False
+        and template == _INITIAL_TEMPLATE
+        and data.get("embedPoster") is True
         and data.get("types") == 0
         and url == ""
         and auth == ""
@@ -205,6 +216,24 @@ async def _request(client: httpx.AsyncClient, url: str, payload: dict | None = N
         return data
 
 
+def _test_failure(target: _Target, error: Exception) -> str:
+    """Explain the return route without displaying a remote response or secret."""
+    status = f" (HTTP {error.response.status_code})" if isinstance(error, httpx.HTTPStatusError) else ""
+    sender = target.service.capitalize()
+    host = (urlsplit(target.callback).hostname or "").rstrip(".")
+    try:
+        address = ipaddress.ip_address(host)
+        local = (getattr(address, "ipv4_mapped", None) or address).is_loopback
+    except ValueError:
+        local = host == "localhost" or host.endswith(".localhost")
+    if local:
+        return (
+            f"Webhook test failed{status}. {host} points to {sender}'s own machine or container. "
+            f"If Remediarr runs elsewhere, set the Remediarr URL to an address {sender} can reach."
+        )
+    return f"Webhook test failed{status}. Check the callback address, TLS and authentication from {sender}."
+
+
 async def provision(
     service: str, url: str, key: str, callback: str, header: str, secret: str, *, create: bool = False
 ) -> dict:
@@ -275,7 +304,7 @@ async def provision(
         if stage == "create":
             message = "Could not confirm creation. Check the remote settings before retrying."
         elif stage == "test":
-            message = "Webhook test failed. Check callback reachability, TLS and authentication."
+            message = _test_failure(target, exc)
         elif isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403):
             message = "Access denied. Check the API key and settings permissions."
         elif stage == "schema":

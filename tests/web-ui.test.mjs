@@ -4,6 +4,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 // Initialise the document before importing the dashboard modules.
 const modal = { open: true, innerHTML: "" };
@@ -16,7 +17,7 @@ const { overview } = await import("../app/web/static/overview.js");
 const { connections, serviceCard, serviceDialog } = await import("../app/web/static/connections.js");
 const { importForm, readConnection, readImport, savedServices, updateCandidate } = await import("../app/web/static/instances.js");
 const { login, setupAccount, setupServer, setupServices, setupFinish, accountForm } = await import("../app/web/static/account.js");
-const { editWebhooks, hookSummary, showSecret, updateWebhooks, webhooks } = await import("../app/web/static/webhooks.js");
+const { editWebhooks, hookSummary, loadSeerrPayload, showSecret, updateWebhooks, webhooks } = await import("../app/web/static/webhooks.js");
 const { rules } = await import("../app/web/static/rules.js");
 
 const base =
@@ -421,6 +422,65 @@ test("webhook status, manual URLs and explicit secret reveal are scoped to enabl
     assert.match(webhooks(), /WEBHOOK_HEADER_VALUE/);
 });
 
+
+test("the wizard and webhook editor explain loopback without blocking local servers", () =>
+{
+    for (const host of ["localhost", "127.0.0.1", "127.1.2.3", "[::1]"])
+    {
+        update({ ...base, security: { base_url: "http://" + host + ":8189" } });
+        for (const page of [setupServer(), webhooks()])
+        {
+            assert.match(page, /Local address\./);
+            assert.doesNotMatch(field(page, "base_url"), /disabled/);
+        }
+    }
+    const hint = {};
+    const form = { dataset: {}, querySelector: () => hint, elements: { base_url: { value: "http://localhost" } } };
+    editWebhooks(form);
+    assert.match(hint.innerHTML, /own machine or container/);
+    form.elements.base_url.value = "https://127.0.0.1.example.org/remediarr";
+    editWebhooks(form);
+    assert.doesNotMatch(hint.innerHTML, /Local address/);
+});
+
+test("manual Seerr setup loads the complete copyable template on demand", async context =>
+{
+    update(base);
+    const page = webhooks();
+    assert.match(page, /id="manual-seerr"/);
+    assert.match(page, /data-copy="seerr-payload" disabled/);
+    assert.match(page, /<pre id="seerr-payload"/);
+    assert.match(page, /Copy JSON/);
+    const button = { disabled: true };
+    const preview = {};
+    const panel =
+    {
+        dataset: {},
+        open: false,
+        querySelector: selector => selector === "#seerr-payload" ? preview : button
+    };
+    const asset = new URL("../app/web/static/seerr-payload.json", import.meta.url);
+    const payload = await readFile(asset, "utf8");
+    const requests = [];
+    context.mock.method(globalThis, "fetch", async url =>
+    {
+        requests.push(url.href);
+        return new Response(requests.length === 1 ? "<html>Unavailable</html>" : payload);
+    });
+
+    await loadSeerrPayload(panel);
+    assert.equal(requests.length, 0);
+    panel.open = true;
+    await loadSeerrPayload(panel);
+    assert.ok(button.disabled);
+    assert.match(preview.textContent, /retry/);
+    await Promise.all([loadSeerrPayload(panel), loadSeerrPayload(panel)]);
+    assert.equal(button.disabled, false);
+    assert.deepEqual(JSON.parse(preview.textContent), JSON.parse(payload));
+    assert.match(preview.textContent, /{{comment_message}}/);
+    await loadSeerrPayload(panel);
+    assert.deepEqual(requests, [asset.href, asset.href]);
+});
 
 test("a callback draft blocks checks and setup until the URL has been saved", async context =>
 {

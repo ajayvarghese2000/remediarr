@@ -95,6 +95,15 @@ Saving the URL **enables header authentication immediately**. If you have existi
 
 Remediarr checks senders in sequence. It uses only the untouched default webhook slot in Seerr. A custom template counts as configured even if the URL is blank. On a media manager, any existing webhook blocks automatic creation, including one for another application. A matching connection is left in place. Remediarr never deletes remote connections when you disable an instance or turn off import tracking. Avoid editing Seerr's single webhook slot during setup. Another administrator could save a change between the final check and the write.
 
+### Connection succeeds but the webhook test fails
+
+A connection test checks whether Remediarr can reach the service. A webhook test goes the other way. If the sender logs `ECONNREFUSED 127.0.0.1:8189`, it tried to reach port 8189 on its own machine or container. The same applies to `localhost` and `::1`.
+
+- On the **same private network**, [listen on the Remediarr host's network address](web-ui.md#allow-connections-from-other-machines) and use that address in the callback URL.
+- For **remote services**, use a private network route or an HTTPS reverse proxy that the senders can reach. Forward the `/webhook/` paths and authentication header to Remediarr. Keep `/ui/` private. Your home LAN address alone won't work from a remote server.
+
+Save the reachable base URL under **Webhooks → Remediarr URL**. If automatic setup is off, select **Set up missing**. Update any existing callback URLs manually in the sending services and send a test from each one.
+
 ### Manual setup
 
 Use these instructions for headless installations and existing webhooks. Send HTTP `POST` requests to the Remediarr base URL plus the path shown. Use each instance's **Seerr server ID** in place of `{id}`. You can copy the full address for each sender from **Webhooks**.
@@ -105,10 +114,11 @@ Use these instructions for headless installations and existing webhooks. Send HT
 | Radarr | `/webhook/radarr/{id}` | On Import, On Upgrade |
 | Sonarr | `/webhook/sonarr/{id}` | On Import, On Upgrade, On Import Complete if available |
 
-1. Open **Settings → Notifications → Webhooks** in Seerr and keep the default JSON payload. **Issue Comment** (`ISSUE_COMMENT`) lets Remediarr read replies to a pending question about HD, 4K or both versions. Unrelated comments do not start a remediation.
-2. For `CONFIRM_REPLACEMENT_IMPORT=true`, use **Settings → Connect → Add → Webhook** on every relevant Radarr and Sonarr instance. Check the URL carefully. The ID tells Remediarr which library imported the file.
-3. Supply the same header name and value on all senders. For a generated credential, select **Reveal header value** in **Webhooks**. For a configured credential, use `WEBHOOK_HEADER_NAME` and `WEBHOOK_HEADER_VALUE` from your deployment. For `Authorization`, enter the entire value in Seerr's **Authorization** field and add an `Authorization` header under **Advanced → Headers** in each media manager. Include any prefix on both sides.
-4. Send a test notification from each service. Tests check routing and authentication without starting a search. Verify the actual server mapping separately using a report with manual approval enabled.
+1. In Seerr, open **Settings → Notifications → Webhooks**, enable the agent, paste the Seerr webhook URL and select the three issue events above. Seerr sends a POST automatically. **Issue Comment** (`ISSUE_COMMENT`) lets Remediarr read replies to a pending question about HD, 4K or both versions. Unrelated comments do not start a remediation.
+2. Keep the default **JSON Payload**. To restore it, use **Webhooks → Manual setup in Seerr → Copy JSON** in Remediarr or open the [default Seerr payload](../app/web/static/seerr-payload.json). Back up any custom template and check which integrations rely on it before replacing it. Paste the JSON into Seerr with the `{{...}}` placeholders intact.
+3. For `CONFIRM_REPLACEMENT_IMPORT=true`, use **Settings → Connect → Add → Webhook** on every relevant Radarr and Sonarr instance. Check the URL carefully. The ID tells Remediarr which library imported the file.
+4. Supply the same header name and value on all senders. For a generated credential, select **Reveal header value** in **Webhooks**. For a configured credential, use `WEBHOOK_HEADER_NAME` and `WEBHOOK_HEADER_VALUE` from your deployment. For `Authorization`, enter the entire value in Seerr's **Authorization Header** field and add an `Authorization` header under **Advanced → Headers** in each media manager. Include any prefix on both sides.
+5. Send a test notification from each service. Tests check routing and authentication without starting a search. Verify the actual server mapping separately using a report with manual approval enabled.
 
 Both header settings must be supplied together. If `WEBHOOK_SHARED_SECRET` is set, Seerr requests must additionally carry an `X-Jellyseerr-Signature` header containing `sha256=<hex HMAC of the raw body>`. Standard Seerr webhooks need a signing proxy for this setup. Remediarr leaves Seerr configuration to you in this mode. Radarr and Sonarr use the shared header only.
 
@@ -198,6 +208,7 @@ TV_WRONG_KEYWORDS="wrong episode,incorrect show"
 | A clarification reply has no effect | Check the **Issue Comment** webhook, approval queue and [routing examples](#routing-an-issue). |
 | HTTPS connection fails | Verify the hostname, certificate chain and [private CA file](#https-connections) from the Remediarr host. |
 | No reports appear | Test the webhook from Seerr. Inside a container, `localhost` refers to that container. Only new notifications enter the dashboard. |
+| Connection succeeds but webhook test returns 500 | Check the sender log for a refused connection and [verify the callback address](#connection-succeeds-but-the-webhook-test-fails). |
 | Webhook returns 401 | Compare the full header value, including any `Bearer ` prefix. Check whether Seerr signing is enabled. |
 | Webhook returns 503 | Connect Seerr and at least one enabled media manager, check data-directory permissions and review outstanding reports if all 200 slots are active. |
 | Missing media or unconfigured instance | Compare TMDB or TVDB IDs, the selected season and episode, and the [Seerr server ID and quality](#multiple-instances). |

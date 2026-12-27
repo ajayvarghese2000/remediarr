@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -10,6 +11,7 @@ _CALLBACK = "https://media.local/base/webhook"
 _HEADER = "X-Remediarr"
 _SECRET = "callback-secret"
 _KEY = "service-api-key"
+_SEERR_PAYLOAD = Path(__file__).parents[1] / "app/web/static/seerr-payload.json"
 
 
 def _seerr():
@@ -70,7 +72,7 @@ def _arr(complete=False):
     }
 
 
-def _run(monkeypatch, service, responses, *, create=True, header=_HEADER):
+def _run(monkeypatch, service, responses, *, create=True, header=_HEADER, callback=_CALLBACK, message=None):
     requests = []
     original = httpx.AsyncClient
     endpoint = "/api/v1/settings/notifications/webhook" if service == "seerr" else "/api/v3/notification"
@@ -97,9 +99,11 @@ def _run(monkeypatch, service, responses, *, create=True, header=_HEADER):
     with monkeypatch.context() as patch:
         patch.setattr(httpx, "AsyncClient", client)
         result = asyncio.run(
-            provision(service, "https://nas/base/", _KEY, _CALLBACK, header, _SECRET, create=create)
+            provision(service, "https://nas/base/", _KEY, callback, header, _SECRET, create=create)
         )
     assert all(value not in str(result) for value in (_SECRET, _KEY, "other-secret"))
+    if message:
+        assert message in result["message"]
     assert not responses
     return result["status"], requests
 
@@ -234,6 +238,28 @@ def test_arr_reviews_redacted_headers_and_missing_events(monkeypatch):
     assert _run(monkeypatch, "sonarr", [[hook]])[0] == "review"
 
 
+def test_manual_seerr_setup_recognises_both_defaults_without_writing(monkeypatch):
+    reset = json.loads(_SEERR_PAYLOAD.read_text(encoding="utf-8"))
+    initial = _seerr()
+    saved = {"enabled": True, "types": 256 | 512 | 2048, "options": initial["options"]}
+    saved["options"].update(webhookUrl=_CALLBACK, authHeader=_SECRET)
+    assert _run(monkeypatch, "seerr", [saved], header="Authorization")[0] == "ready"
+    saved["options"]["jsonPayload"] = json.dumps(reset, sort_keys=True)
+    assert _run(monkeypatch, "seerr", [saved], header="Authorization")[0] == "ready"
+
+    saved["options"]["jsonPayload"] = json.dumps({**reset, "extra_field": "custom"})
+    assert _run(monkeypatch, "seerr", [saved], header="Authorization")[0] == "review"
+
+
+def test_reset_template_and_missing_embed_poster_do_not_qualify_as_unused(monkeypatch):
+    empty = _seerr()
+    empty.pop("embedPoster")
+    assert _run(monkeypatch, "seerr", [empty])[0] == "review"
+    reset = _seerr()
+    reset["options"]["jsonPayload"] = _SEERR_PAYLOAD.read_text(encoding="utf-8")
+    assert _run(monkeypatch, "seerr", [reset])[0] == "review"
+
+
 def test_arr_without_header_support_is_not_created(monkeypatch):
     schema = _arr()
     schema["fields"].pop()
@@ -265,3 +291,25 @@ def test_read_back_after_save_cannot_silently_succeed(monkeypatch):
 )
 def test_failed_test_stops_without_exposing_credentials(monkeypatch, reply):
     assert _run(monkeypatch, "seerr", [_seerr(), reply])[0] == "error"
+
+
+@pytest.mark.parametrize(
+    "service, host, expected",
+    [
+        ("seerr", "127.0.0.1", "127.0.0.1 points to Seerr's own machine"),
+        ("radarr", "localhost", "localhost points to Radarr's own machine"),
+        ("sonarr", "[::1]", "::1 points to Sonarr's own machine"),
+        ("radarr", "127.1.2.3", "127.1.2.3 points to Radarr's own machine"),
+        ("seerr", "127.0.0.1.example.org", "Check the callback address"),
+        ("sonarr", "media.example.org", "Check the callback address"),
+    ],
+)
+def test_failed_callback_explains_the_return_route(monkeypatch, service, host, expected):
+    responses = [_seerr()] if service == "seerr" else [[], [_arr()]]
+    responses.append(httpx.Response(500, text="other-secret"))
+    status, requests = _run(
+        monkeypatch, service, responses, callback=f"http://{host}:8189/webhook/{service}",
+        message="HTTP 500). " + expected,
+    )
+    assert status == "error"
+    assert requests[-1][:2] == ("POST", "/test")

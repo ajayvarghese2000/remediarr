@@ -152,6 +152,11 @@ dialog:has(#discovery)
     display: none;
 }
 
+.local-callback
+{
+    color: var(--amber);
+}
+
 .hook-row
 {
     display: grid;
@@ -178,11 +183,39 @@ dialog:has(#discovery)
     font-weight: 500;
 }
 
-.manual p
+.manual p, .manual ol
 {
     margin-top: 8px;
     color: var(--soft);
     font-size: 13px;
+}
+
+.manual ol
+{
+    padding-left: 20px;
+}
+
+.manual li
+{
+    padding: 3px 0 3px 4px;
+}
+
+.manual li::marker
+{
+    color: var(--accent);
+}
+
+.manual .copy-field
+{
+    margin-top: 12px;
+    padding: 15px;
+}
+
+#seerr-payload
+{
+    width: 100%;
+    white-space: pre;
+    overflow: auto;
 }
 
 .manual + div

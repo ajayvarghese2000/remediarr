@@ -115,6 +115,18 @@ def test_ui_auth_and_redaction(client):
     )
 
 
+def test_seerr_template_is_a_static_json_file(client):
+    response = client.get("/ui/static/seerr-payload.json")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    template = response.json()
+    assert template["notification_type"] == "{{notification_type}}"
+    assert template["{{issue}}"]["issue_id"] == "{{issue_id}}"
+    assert template["{{comment}}"]["comment_message"] == "{{comment_message}}"
+    assert template["{{extra}}"] == []
+    assert "original-secret" not in response.text and TOKEN not in response.text
+
+
 def test_service_validation_does_not_echo_credentials(client):
     body = {"url": "http://example:private@radarr", "key": "private"}
     response = client.post("/ui/api/services/radarr/test", json=body)

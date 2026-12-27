@@ -11,7 +11,7 @@ import { reports, reportDialog, reportList } from "./reports.js";
 import { connections, serviceDialog } from "./connections.js";
 import { discover, readConnection, readImport, savedServices, updateCandidate } from "./instances.js";
 import { rules, readRules } from "./rules.js";
-import { editWebhooks, hookSummary, showSecret, updateWebhooks, webhooks } from "./webhooks.js";
+import { editWebhooks, hookSummary, loadSeerrPayload, showSecret, updateWebhooks, webhooks } from "./webhooks.js";
 
 const REFRESH_INTERVAL_MS = 15000;
 
@@ -805,6 +805,14 @@ document.addEventListener("submit", event =>
     });
 });
 
+document.addEventListener("toggle", event =>
+{
+    if (event.target.id === "manual-seerr")
+    {
+        loadSeerrPayload(event.target);
+    }
+}, true);
+
 document.addEventListener("click", event =>
 {
     const button = event.target.closest("button, a");
@@ -864,7 +872,7 @@ modal.addEventListener("close", () =>
 
 setInterval(() =>
 {
-    if (!data?.setup_complete || document.hidden || modal.open || page() === "rules" || $("#webhook-form[data-dirty], #webhook-form[data-busy]"))
+    if (!data?.setup_complete || document.hidden || modal.open || page() === "rules" || $("#webhook-form[data-dirty], #webhook-form[data-busy], .manual[open]"))
     {
         return;
     }

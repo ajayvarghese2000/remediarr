@@ -17,7 +17,7 @@ from app.web.runtime import lock
 STATIC = Path(__file__).with_name("static")
 
 # Override the file associations set by Windows.
-ASSET_TYPES = {".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
+ASSET_TYPES = {".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json"}
 
 
 api = APIRouter(

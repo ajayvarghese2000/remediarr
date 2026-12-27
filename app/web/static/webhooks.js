@@ -42,6 +42,30 @@ function suggestedUrl()
 }
 
 /**
+ * @brief Warn about a local callback without blocking same-host installations.
+ * @param {string} value Address entered in the wizard or Webhooks page.
+ * @return {string} Guidance for the current host.
+ */
+function callbackHint(value)
+{
+    const guidance = "Enter an HTTP or HTTPS address reachable from Seerr and your media managers. Leave off /ui/ and /webhook/.";
+    let host;
+    try
+    {
+        host = new URL(value).hostname.replace(/\.$/, "");
+    }
+    catch
+    {
+        return guidance;
+    }
+    if (/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(host) || host.endsWith(".localhost"))
+    {
+        return '<strong class="local-callback">Local address.</strong> Each sender will call its own machine or container. If your services run elsewhere, use a private network address or HTTPS URL they can reach.';
+    }
+    return guidance;
+}
+
+/**
  * @brief Report the number of webhooks created or requiring manual action.
  * @param {object} hooks Results keyed by connection.
  * @return {string} Short summary for the setup wizard and save notifications.
@@ -76,6 +100,7 @@ export function hookSummary(hooks = {})
 export function webhookForm(setup = false)
 {
     const { base_url, automatic, header } = data.security;
+    const address = base_url || suggestedUrl();
     const skipLabel = base_url ? "Keep current settings" : "Skip for now";
     const skip = setup ? `<button type="button" class="link" data-action="setup-later">${skipLabel}</button>` : "";
     const submit = setup ? `Save and continue ${icon("arrow", 17)}` : "Save settings";
@@ -86,8 +111,8 @@ export function webhookForm(setup = false)
 
     return `<form id="webhook-form" method="post" class="stack">
         <label>Remediarr URL
-            <input type="url" name="base_url" value="${esc(base_url || suggestedUrl())}" required maxlength="2048" autocomplete="off" spellcheck="false">
-            <small>Use an HTTP or HTTPS address that Seerr and your media managers can reach. On separate hosts or containers, replace localhost or 127.0.0.1 with a reachable hostname or IP. Leave off /ui/.</small>
+            <input type="url" name="base_url" value="${esc(address)}" required maxlength="2048" autocomplete="off" spellcheck="false" aria-describedby="callback-hint">
+            <small id="callback-hint" aria-live="polite">${callbackHint(address)}</small>
         </label>
         <label class="toggle">
             <span>Set up missing webhooks automatically
@@ -110,6 +135,7 @@ export function webhookForm(setup = false)
 export function editWebhooks(form)
 {
     form.dataset.dirty = "true";
+    form.querySelector("#callback-hint").innerHTML = callbackHint(form.elements.base_url.value);
     const hint = $("#hook-hint");
     if (hint)
     {
@@ -259,6 +285,47 @@ function hookRow(key, title, base, subtitle = "")
 }
 
 /**
+ * @brief Load the bundled template only when the Seerr instructions are opened.
+ * @param {HTMLDetailsElement} details Manual setup panel.
+ * @return {Promise<void>}
+ */
+export async function loadSeerrPayload(details)
+{
+    const button = details.querySelector("[data-copy=seerr-payload]");
+    if (!details.open || !button.disabled || details.dataset.loading)
+    {
+        return;
+    }
+
+    const preview = details.querySelector("#seerr-payload");
+    details.dataset.loading = "true";
+    preview.textContent = "Loading JSON…";
+    try
+    {
+        const response = await fetch(new URL("./seerr-payload.json", import.meta.url), { redirect: "error" });
+        if (!response.ok)
+        {
+            throw new Error();
+        }
+        const template = await response.json();
+        if (!template?.["{{issue}}"]?.issue_id || !template["{{comment}}"]?.comment_message)
+        {
+            throw new Error();
+        }
+        preview.textContent = JSON.stringify(template, null, 4);
+        button.disabled = false;
+    }
+    catch
+    {
+        preview.textContent = "Could not load the template. Reopen this section to retry or use Reset to Default in Seerr.";
+    }
+    finally
+    {
+        delete details.dataset.loading;
+    }
+}
+
+/**
  * @brief Review webhook status, create missing entries or copy individual URLs.
  * @return {string} Webhook setup page.
  */
@@ -292,9 +359,20 @@ export function webhooks()
                 </div>
                 ${authentication()}
                 ${hookRow("seerr", "Seerr", base)}
-                <details class="manual">
+                <details class="manual" id="manual-seerr">
                     <summary>Manual setup in Seerr</summary>
-                    <p>Go to Settings → Notifications → Webhooks. Choose POST and keep the default JSON payload. Use the Authorization field or add the matching custom header. Enable Issue Reported and Issue Reopened. Enable Issue Comment to accept HD, 4K or Both and repeat the question for unclear replies.</p>
+                    <ol>
+                        <li>Open <strong>Settings → Notifications → Webhooks</strong> in Seerr. Enable the agent and paste the URL above.</li>
+                        <li>Paste the header value into <strong>Authorization Header</strong>. For a different header name, use <strong>Custom Headers</strong> instead.</li>
+                        <li>Select <strong>Issue Reported</strong>, <strong>Issue Reopened</strong> and <strong>Issue Comment</strong> so viewers can reply HD, 4K or Both.</li>
+                        <li>Keep the default <strong>JSON Payload</strong>, then test and save the webhook.</li>
+                    </ol>
+                    <div class="between">
+                        <h3>Default JSON payload</h3>
+                        <button type="button" class="link" data-copy="seerr-payload" disabled>${icon("copy", 16)}Copy JSON</button>
+                    </div>
+                    <p>To restore the default, back up any custom payload first. Paste this JSON into Seerr with the placeholders unchanged.</p>
+                    <div class="copy-field"><pre id="seerr-payload" tabindex="0" aria-label="Default Seerr JSON payload"></pre></div>
                 </details>
                 <div><h2>Import confirmation</h2><p>${hint}</p></div>
                 ${imports.join("") || '<small>Connect an enabled Radarr or Sonarr instance to see its URL.</small>'}
