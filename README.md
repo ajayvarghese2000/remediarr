@@ -9,6 +9,8 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#setup-wizard">Setup wizard</a> ·
+  <a href="#your-first-report">Your first report</a> ·
   <a href="docs/web-ui.md">Web UI</a> ·
   <a href="docs/operations.md#docker-compose">Docker</a> ·
   <a href="docs/operations.md">Configuration</a> ·
@@ -28,29 +30,77 @@ python -m pip install -r requirements.txt
 python -m app.web
 ```
 
-Open [http://127.0.0.1:8189/ui/](http://127.0.0.1:8189/ui/) and create your administrator username and password. You can connect your library in the setup wizard or skip ahead and use **Connections** later.
+Open [http://127.0.0.1:8189/ui/](http://127.0.0.1:8189/ui/) to start the [setup wizard](#setup-wizard). Keep the terminal open while Remediarr runs. Next time, run `python -m app.web` from the same folder.
 
-Keep the terminal open while Remediarr runs. Next time, run `python -m app.web`. If Seerr runs on another machine or in a container, see [LAN access](docs/web-ui.md#allow-connections-from-other-machines) or [Docker Compose](docs/operations.md#docker-compose).
+If Seerr runs on another machine or in a container, see [LAN access](docs/web-ui.md#allow-connections-from-other-machines) or [Docker Compose](docs/operations.md#docker-compose). For automatic processing without the dashboard, follow the [headless setup guide](docs/operations.md#headless-setup).
 
-For automatic processing without the dashboard, follow the [headless setup guide](docs/operations.md#headless-setup).
+## Setup wizard
+
+**Connect Seerr once and Remediarr automatically discovers your Radarr and Sonarr instances.** In this example, one Seerr API key connects two Radarr and two Sonarr servers with separate HD and 4K libraries.
+
+### 1. Create your account and confirm the server URL
+
+Choose an administrator username and a password of at least 12 characters. Remote setup also asks for the [setup code](docs/web-ui.md#set-up-the-administrator). Once you have an account, you can skip the remaining steps and return to them later.
+
+Enter the **Remediarr URL** that Seerr, Radarr and Sonarr can reach. Leave off `/ui/` and `/webhook/`. For a new installation, leave **Set up missing webhooks automatically** on and select **Save and continue**.
+
+> [!IMPORTANT]
+> Already using webhooks? Choose **Skip for now** and [check the upgrade steps](docs/web-ui.md#existing-deployments). Saving the URL enables header authentication even if automatic setup is off. Remediarr leaves existing webhooks unchanged.
+
+| Create your admin account | Confirm the Remediarr URL |
+| :---: | :---: |
+| [![First-run account screen with a username and masked password](docs/images/setup/account.png)](docs/images/setup/account.png) | [![HTTPS callback address with automatic webhook setup enabled](docs/images/setup/server.png)](docs/images/setup/server.png) |
+
+### 2. Connect Seerr
+
+Choose **Seerr** and enter its URL and API key. You'll find the key in Seerr under **Settings → General**. Select **Test connection**. Once the test succeeds, choose **Save**.
+
+| Choose Seerr | Test the connection before saving |
+| :---: | :---: |
+| [![Connections step showing Seerr and the optional Bazarr service](docs/images/setup/connections.png)](docs/images/setup/connections.png) | [![Successful Seerr connection test with a masked API key and the Save button](docs/images/setup/seerr-test.png)](docs/images/setup/seerr-test.png) |
+
+### 3. Import your Radarr and Sonarr servers
+
+The list opens automatically with each server's name, address, Seerr ID and quality. Remediarr uses the API keys from Seerr when available. If Seerr hides a key or you change an address, enter the key for that server.
+
+Tick the servers you want and choose **Test and import selected**. Remediarr saves the selection only once every server passes its test.
+
+| Found automatically in Seerr | All four servers connected |
+| :---: | :---: |
+| [![Two Radarr and two Sonarr instances discovered in Seerr with all four API keys available](docs/images/setup/discovery.png)](docs/images/setup/discovery.png) | [![Cinema, Cinema UHD, Series and Series UHD saved with their HD and 4K settings](docs/images/setup/imported.png)](docs/images/setup/imported.png) |
+
+Select **Continue**, check the summary and choose **Open dashboard**. To add another server later, go to **Connections → Find in Seerr** or [add it manually](SETUP.md#3-connect-the-services).
+
+<details>
+<summary><strong>View the full selection and setup summary</strong></summary>
+
+Each selected server shows its address and whether Remediarr can use the key from Seerr.
+
+<a href="docs/images/setup/selection.png"><img src="docs/images/setup/selection.png" width="460" alt="All four servers selected with addresses filled in and API keys supplied by Seerr"></a>
+
+The final screen lists your saved connections, approval settings and webhook status.
+
+<a href="docs/images/setup/finish.png"><img src="docs/images/setup/finish.png" width="520" alt="Setup summary with all four media servers, manual approval enabled and the Seerr webhook ready"></a>
+
+</details>
+
+With automatic setup enabled, Remediarr tests and creates a missing Seerr webhook. Turn on **Rules → Wait for an import** to include [import webhooks](docs/operations.md#webhooks) for each Radarr and Sonarr server.
 
 ## Your first report
 
-1. In the wizard or **Webhooks**, confirm the **Remediarr URL** that Seerr can reach. Leave **Set up missing webhooks automatically** on to create missing connections. Saving enables webhook authentication. If you already have webhooks, [check the upgrade steps](docs/web-ui.md#existing-deployments) first.
-2. Test and save **Seerr**. Remediarr lists the Radarr and Sonarr servers it finds. Select the ones you want and choose **Test and import selected**, or [add them manually](SETUP.md#3-connect-the-services). You can connect separate HD and 4K servers.
-3. In **Rules**, enable **Require manual approval**, **Search only** and **Use Seerr issue type** while testing. In **Webhooks**, choose **Check status**. [Review any existing webhooks](docs/operations.md#webhooks) in the sending service.
-4. Report a **Video** problem in Seerr. If you have two copies, specify the affected one, for example “Movie X freezes at 02:15 on 4K.” Check the selected libraries in **Review queue**. **Dismiss** leaves the issue open in Seerr without changing any files.
+1. In **Rules**, enable **Require manual approval**, **Search only** and **Use Seerr issue type**. Make sure **Video** is selected and choose **Save changes**.
+2. In **Webhooks**, choose **Check status**. [Review any existing webhooks](docs/operations.md#webhooks) in the sending service.
+3. Report a **Video** problem on a movie or episode in Seerr. If you have two copies, specify which one, for example “The 4K copy freezes at 02:15.”
+4. Open **Review queue** and check the title, library and proposed action. Choose **Dismiss** to finish the test without starting a search or changing any files. The issue stays open in Seerr.
 
 If a report leaves the version unclear, Remediarr can [ask in Seerr](docs/operations.md#routing-an-issue). Viewers can reply “It's the 4K one that's broken” or “Both versions have no sound.” Choosing **Both** targets the HD and 4K libraries separately.
 
-| Test a connection | Review a report |
-| :---: | :---: |
-| [![Seerr connection test with a successful response and a hidden API key](docs/images/connection.jpg)](docs/images/connection.jpg) | [![Report for both HD and 4K copies of Interstellar with the two affected Radarr libraries shown before approval.](docs/images/approval.jpg)](docs/images/approval.jpg) |
-
-*Screenshots use sample reports. The approval example shows replacement mode with Search only switched off.*
-
 > [!WARNING]
-> **Replacement can delete the current file before a new copy is available.** Search only keeps the existing file, but Radarr or Sonarr may skip the search result if it does not qualify as an upgrade.
+> **Replacement can delete the current file before a new copy is available.** Approving a report with **Search only** enabled keeps the existing file and starts a real search. Radarr or Sonarr may skip results that don't qualify as an upgrade.
+
+The sample report below shows **replacement mode** with **Search only** off. Both copies of *Interstellar* were reported, so the review shows the two affected Radarr libraries.
+
+<a href="docs/images/approval.jpg"><img src="docs/images/approval.jpg" width="480" alt="Reviewing the HD and 4K copies of Interstellar before approving or dismissing a replacement"></a>
 
 ## Replacement rules
 
