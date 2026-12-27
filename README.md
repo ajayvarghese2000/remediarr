@@ -96,7 +96,3 @@ The dashboard runs inside Remediarr's FastAPI application. The [contributor guid
 Start feature branches from `dev` and target **`dev`** when opening a pull request. Include tests for changes in behaviour and update [.env.example](.env.example) for new settings. Remediarr is under active development. Check the [release notes](https://github.com/sbcrumb/remediarr/releases) before upgrading.
 
 [Report a bug](https://github.com/sbcrumb/remediarr/issues) · [Join a discussion](https://github.com/sbcrumb/remediarr/discussions) · [Sponsor SBCrumb](https://github.com/sponsors/sbcrumb) · [Other ways to support Remediarr](FUNDING.yml)
-
-## Licence
-
-Copyright © 2025–2026 SBCrumb and contributors. Licensed under the [GNU Affero General Public License v3.0](LICENSE). Earlier MIT releases retain their original terms. See the [licensing discussion](https://github.com/sbcrumb/remediarr/issues/90).
