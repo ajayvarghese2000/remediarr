@@ -13,6 +13,7 @@ def main() -> None:
     parser.add_argument(
         "--reset-password", action="store_true", help="Reset the administrator password and exit"
     )
+    parser.add_argument("--host", help="Listen on this address (default 127.0.0.1)")
     args = parser.parse_args()
 
     # Settings are loaded when app.config is imported.
@@ -38,8 +39,12 @@ def main() -> None:
         print("Password updated. All devices have been signed out.")
         return
 
-    print(f"\nOpen http://127.0.0.1:{cfg.APP_PORT}/ui/ in your browser.\n", flush=True)
-    uvicorn.run("app.main:app", host="127.0.0.1", port=cfg.APP_PORT, proxy_headers=False)
+    cfg.APP_HOST = args.host or cfg.WEB_UI_HOST
+    host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(cfg.APP_HOST, cfg.APP_HOST)
+    if ":" in host:
+        host = f"[{host}]"
+    print(f"\nOpen http://{host}:{cfg.APP_PORT}/ui/ in your browser.\n", flush=True)
+    uvicorn.run("app.main:app", host=cfg.APP_HOST, port=cfg.APP_PORT, proxy_headers=False)
 
 
 if __name__ == "__main__":

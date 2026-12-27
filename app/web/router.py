@@ -3,17 +3,16 @@
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import cfg
-from app.web import activity, auth, services, settings
+from app.web import activity, auth, instances, integrations, settings, webhooks
 from app.web.accounts import Account, AccountStore
 from app.web.runtime import lock
-from app.webhooks import handlers
 
 STATIC = Path(__file__).with_name("static")
 
@@ -29,7 +28,7 @@ api = APIRouter(
 
 
 @api.get("/state")
-async def state(account: Account = Depends(auth.require_session)):
+async def state(request: Request, account: Account = Depends(auth.require_session)):
     return {
         "username": account.username,
         "setup_complete": account.complete,
@@ -38,67 +37,13 @@ async def state(account: Account = Depends(auth.require_session)):
         "services": settings.connections(),
         "rules": settings.rules(),
         "activity": activity.snapshot(),
-        "security": {
-            "header": cfg.WEBHOOK_HEADER_NAME if cfg.WEBHOOK_HEADER_VALUE else None,
-            "signature": bool(cfg.WEBHOOK_SHARED_SECRET),
-        },
+        "security": webhooks.security(),
+        "instances": [entry.public() for entry in instances.catalogue().values()],
+        "hooks": request.app.state.webhooks.results,
     }
 
 
-def _save(name: str, value: dict | None) -> None:
-    try:
-        settings.persist(name, value)
-    except (OSError, ValueError) as exc:
-        raise HTTPException(500, "Settings could not be saved. Check the web UI data directory.") from exc
-
-
-@api.post("/rules")
-async def save_rules(value: settings.Rules):
-    async with lock:
-        _save("rules", value.model_dump())
-        settings.apply_rules(value)
-    return {"ok": True}
-
-
-@api.post("/services/{name}/{action}")
-async def service(name: str, action: Literal["test", "save"], value: settings.Connection):
-    provider = services.SERVICES.get(name)
-    if provider is None:
-        raise HTTPException(404, "Unknown service.")
-
-    try:
-        key = value.resolve(name)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-
-    if action == "test":
-        return await services.probe(name, value.url, key)
-
-    async with lock:
-        address_changed = settings.current_url(name) != value.url
-        key_changed = settings.current_key(name) != key
-
-        # Local IDs can refer to different files on another server.
-        if address_changed and not provider.optional and handlers.has_pending_imports():
-            raise HTTPException(409, "Wait for pending imports before changing service addresses.")
-
-        # A different request may have updated the stored key while waiting for the lock.
-        if not value.key.get_secret_value().strip() and (address_changed or key_changed):
-            raise HTTPException(409, "Settings changed. Reload before saving.")
-
-        _save(name, {"url": value.url, "key": key})
-        settings.apply_service(name, value.url, key)
-    return {"ok": True}
-
-
-@api.delete("/services/{name}")
-async def disable_service(name: str):
-    if name not in services.SERVICES or not services.SERVICES[name].optional:
-        raise HTTPException(400, "Only optional integrations can be disabled.")
-    async with lock:
-        _save(name, None)
-        settings.apply_service(name, "", "")
-    return {"ok": True}
+api.include_router(integrations.router)
 
 
 @api.post("/reports/{report_id}/{action}")
@@ -114,6 +59,7 @@ async def reconcile_imports():
 
 
 def install(app: FastAPI) -> None:
+    app.state.webhooks = webhooks.Coordinator()
     app.state.accounts = AccountStore(cfg.WEB_UI_DIR)
     app.include_router(auth.router)
     app.include_router(api)

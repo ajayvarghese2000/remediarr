@@ -116,13 +116,14 @@ function gettingStarted()
     [
         ["services", "Connect Seerr and a media manager", "Use Radarr for movies, Sonarr for TV, or both."],
         ["rules", "Choose your replacement rules", "Decide which issues need your approval."],
-        ["webhooks", "Send reports to Remediarr", "Copy the webhook URL and payload into Seerr."]
+        ["webhooks", "Send reports to Remediarr", "Check webhook status and set up any missing connections."]
     ];
 
     let links = "";
     for (const [index, [key, title, hint]] of steps.entries())
     {
-        const done = key === "services" && data.ready;
+        const connected = ["ready", "created"].includes(data.hooks?.seerr?.status);
+        const done = (key === "services" && data.ready) || (key === "webhooks" && connected);
 
         links += `<a href="#${key}">
             <span class="step ${done ? "done" : ""}">${done ? icon("check", 16) : index + 1}</span>

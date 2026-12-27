@@ -6,6 +6,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from app.config import cfg
+from app.services import radarr, sonarr
 from app.services.storage import save_json
 from app.web.services import SERVICES, validate_url
 from app.webhooks import handlers
@@ -158,7 +159,13 @@ def ready() -> bool:
     def configured(name: str) -> bool:
         return bool(current_url(name) and current_key(name))
 
-    return configured("seerr") and (configured("radarr") or configured("sonarr"))
+    return configured("seerr") and (
+        configured("radarr") or configured("sonarr") or any(
+            index and server.headers.get("X-Api-Key")
+            for provider in (radarr, sonarr)
+            for index, server in provider.instances().items()
+        )
+    )
 
 
 def apply_service(name: str, url: str, key: str) -> None:
@@ -194,11 +201,21 @@ def restore() -> None:
         connection = Connection.model_validate(data[name])
         apply_service(name, connection.url, connection.resolve(name))
 
+    from app.web import instances, webhooks
+
+    instances.restore(data.get("instances", {}))
+    webhooks.restore(data.get("webhooks", {}))
+
     if "rules" in data:
         apply_rules(Rules.model_validate(data["rules"]))
 
 
 def persist(name: str, value: dict | None) -> None:
     data = read_overlay()
+    if name == "instances" and value:
+        # Discard the superseded copy of a legacy dashboard key.
+        for service in ("radarr", "sonarr"):
+            if f"{service}/0" in value:
+                data.pop(service, None)
     data[name] = value
     save_json(_path(), data)

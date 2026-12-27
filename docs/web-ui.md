@@ -11,13 +11,14 @@ python -m pip install -r requirements.txt
 python -m app.web
 ```
 
-Open [http://127.0.0.1:8189/ui/](http://127.0.0.1:8189/ui/) once Uvicorn has started. This launcher listens only on `127.0.0.1`. If port 8189 is in use, set `APP_PORT`. Press Ctrl+C to stop the server. Next time, run `python -m app.web` from the same folder so Remediarr finds your data.
+Open [http://127.0.0.1:8189/ui/](http://127.0.0.1:8189/ui/) once Uvicorn has started. The launcher listens on `127.0.0.1` by default. If port 8189 is in use, set `APP_PORT`. Press Ctrl+C to stop the server. Next time, run `python -m app.web` from the same folder so Remediarr finds your data.
 
 ## Set up the administrator
 
 1. Choose a username of 1 to 64 printable characters without spaces. Enter and confirm a password of 12 to 256 characters. For a remote installation, enter the [server setup code](operations.md#docker-compose) as well. A local installation also asks for the code if you configured one.
-2. Choose the services you want to connect. Test each HTTP or HTTPS address with its API key before saving. Leave any service you don't need blank or select **Skip for now** to configure them all later.
-3. Select **Continue**, check the summary, then select **Open dashboard**. Return to **Connections** to add or edit services at any time. Processing needs Seerr and at least one of Radarr or Sonarr.
+2. Confirm the **Remediarr URL** reachable from your senders, or use **Skip for now**. Saving the address enables webhook authentication. The automatic setup switch starts on. See [existing deployments](#existing-deployments) before saving if you've already set up webhooks.
+3. Test and save Seerr. Review the media managers discovered in Seerr, select the ones to use and choose **Test and import selected**. You can also add servers manually or choose **Skip for now**.
+4. Choose **Continue**, check the summary and select **Open dashboard**. Processing needs Seerr and at least one enabled Radarr or Sonarr instance.
 
 Every dashboard session requires an account, including on the local network. A standard session lasts up to 12 hours and uses a browser session cookie. **Remember me** keeps you signed in for up to 30 days. Use **Sign out** on shared computers.
 
@@ -41,14 +42,25 @@ docker compose run --rm remediarr python -m app.web --reset-password
 docker compose start remediarr
 ```
 
+## Allow connections from other machines
+
+Create the administrator account locally first. To let services on your private network send webhooks, stop Remediarr with Ctrl+C and restart it from the same directory.
+
+```powershell
+python -m app.web --host 0.0.0.0
+```
+
+This listens on **all IPv4 interfaces**. Limit port 8189 to trusted hosts in your firewall. You can bind a specific local address instead. Set `WEB_UI_HOST` in `.env` to keep the setting across restarts. The command-line `--host` takes priority.
+
+In **Webhooks**, set **Remediarr URL** to an address your senders can reach, such as `http://192.168.1.20:8189` on a trusted LAN or `https://media.example.org/remediarr` through a private proxy. Use the actual host address in place of `0.0.0.0`. Keep the dashboard and endpoints private and use [HTTPS](operations.md#https-connections) across networks. If you need to create the first account remotely, configure `WEB_UI_SETUP_CODE` before starting the server.
+
 ## Connect your library
 
-1. Open **Connections**. Enter the base URL and API key for Seerr, then Radarr for movies, Sonarr for TV, or both. Use **Test connection** before saving. The test reads a status or identity endpoint. Use the address reachable from the Remediarr host. A container's localhost may point to a different machine from your browser.
-2. In **Rules**, leave **Require manual approval** enabled while testing. New, unconfigured installations use Seerr issue types by default. Existing configured deployments retain their configured behaviour. With keyword matching selected, add phrases such as `fake` and `bad quality` to Video.
-3. Choose **Search only** to keep existing media. Radarr and Sonarr can refuse a replacement if the current file satisfies the quality profile. Standard replacement can delete the existing file before a new copy is available. Blocklisting depends on matching download history. It cannot identify every repost of the same file.
-4. In **Webhooks**, copy the Seerr URL into Seerr's webhook notifications. Select **Issue Reported** and optionally **Issue Reopened**. The standard payload works. The page also provides a compatible template. Do not subscribe to comment notifications.
-5. To keep issues open until import, enable **Wait for an import** and use the URLs on the Webhooks page to configure each media manager's import and upgrade notifications. A test notification is a no-op. It checks routing and webhook authentication without triggering a search.
-6. In Seerr, open a title and report a video issue. Choose a specific episode or season for TV. Open **Review queue** in Remediarr, read the action and select **Approve** or **Dismiss**. Dismissal leaves the Seerr issue open. Confirming approval processes the verified issue once. A changed issue or rule may require another review.
+1. Open **Connections**. Test and save Seerr to see its media managers, or select **Find in Seerr** to scan again. Select the servers to import. **Add Radarr** and **Add Sonarr** let you enter or maintain [separate HD and 4K connections](operations.md#multiple-instances). The **Enabled** switch pauses use of a saved server. Use addresses reachable from the Remediarr host.
+2. In **Rules**, leave **Require manual approval** on while testing. New, unconfigured installations use Seerr issue types by default. Existing installations keep their configured behaviour. In keyword mode, add phrases such as `fake` and `bad quality` to Video.
+3. Choose **Search only** to keep existing media. Radarr and Sonarr can refuse a replacement if the current file satisfies the quality profile. Standard replacement can delete the existing file before a new copy is available. Blocklisting depends on matching download history.
+4. Open **Webhooks** and check the callback address. Use **Check status** for a read-only check or **Set up missing** to test and create new connections. Follow the [manual instructions](operations.md#webhooks) for disabled, customised or conflicting webhooks. Enable **Wait for an import** in **Rules** to include each enabled media manager.
+5. Report a video issue in Seerr. For TV, choose a specific episode or season. If you have two versions of the title, include `HD` or `4K`. Open **Review queue**, verify the server and action and select **Approve** or **Dismiss**. Dismissal leaves the Seerr issue open. A change to the report, rules or target library may require another review.
 
 The dashboard begins recording when webhooks arrive. It does not import older Seerr tickets. **Handled** means the action ran. **Imported** requires a matching confirmation. Search-only and successful Bazarr subtitle actions do not wait for a video import. An unscoped whole-show report never triggers a series-wide deletion in UI mode.
 
@@ -62,7 +74,11 @@ See [rules and notifications](operations.md#rules-and-notifications) for the cor
 
 ## Existing deployments
 
-Keep your existing `WEB_UI_DIR` when upgrading. The first visit asks you to create an administrator. Your saved connections, rules and activity stay in place.
+Keep your existing `WEB_UI_DIR` when upgrading. If you already have an administrator, sign in as usual. Otherwise, create one on your first visit. Your saved connections, rules and activity stay in place.
+
+- **Upgrading or skipping this step** leaves webhook authentication and remote settings unchanged until you save a callback address.
+- **Saving the callback address** enables webhook authentication. Remediarr uses your existing `WEBHOOK_HEADER_NAME` and `WEBHOOK_HEADER_VALUE` together, or generates a private `Authorization` value if neither is set. The header is required immediately, even with automatic setup off. Choose **Reveal header value** to copy a generated credential. The dashboard cannot reveal a credential supplied by the environment. Keep both variables set across restarts when using your own header. If they go missing, Remediarr stops at startup to keep your webhooks protected.
+- **Existing senders** must include the same header. Existing webhook URLs and event subscriptions require manual changes, even if the webhook is disabled. Use the [numbered import URLs](operations.md#webhooks) before adding a second instance of a service. Keep automatic setup off if you want to inspect everything first.
 
 If you used `WEB_UI_TOKEN` or `WEB_UI_TOKEN_FILE`, the old token enables the UI and serves as the initial setup code. It cannot sign you in or authorise API requests. After creating your account, set `WEB_UI_ENABLED=true` for `app.main:app`, remove the old token setting and restart. The local `python -m app.web` launcher enables the UI automatically.
 
@@ -71,6 +87,7 @@ For servers, see [Docker Compose](operations.md#docker-compose) and [HTTPS conne
 | Setting | Behaviour |
 | --- | --- |
 | `WEB_UI_ENABLED` | Enable the dashboard on `app.main:app`. Defaults to off for new server installations. |
+| `WEB_UI_HOST` | Bind address for `python -m app.web`. Defaults to `127.0.0.1`. |
 | `WEB_UI_SETUP_CODE` | Protect first-time account creation. Required for remote setup. Use at least 24 printable ASCII characters without spaces. |
 | `REMEDIARR_CA_FILE` | Optional path to a PEM file containing your private CA certificates for integrations. |
 | `WEB_UI_DIR` | Private writable directory. Defaults to `data` in the working directory. |
@@ -80,19 +97,19 @@ For servers, see [Docker Compose](operations.md#docker-compose) and [HTTPS conne
 | `SEARCH_ONLY` | Keep existing files, bypass blocklisting and queue cleanup, and request a search. Default off. |
 | `CLEANUP_QUEUE` | Cancel and blocklist a matching active download during replacement. Default off. Incomplete queues, ambiguous results and shared downloads are skipped. |
 
-API keys, the setup code, webhook header value, webhook shared secret, Gotify token and Apprise URLs support a `_FILE` suffix such as `WEB_UI_SETUP_CODE_FILE`. File-backed values take precedence over inline environment values. Explicit dashboard saves take precedence over deployment defaults. Additional numbered media managers use the environment.
+API keys, the setup code, webhook header value, webhook shared secret, Gotify token and Apprise URLs support a `_FILE` suffix such as `WEB_UI_SETUP_CODE_FILE`. File-backed values take precedence over inline environment values. Explicit dashboard saves take precedence over deployment defaults. Numbered environment entries remain available alongside dashboard instances. An explicit environment webhook header takes precedence over a generated credential.
 
-**Webhook authentication is separate.** Set `WEBHOOK_HEADER_NAME` and `WEBHOOK_HEADER_VALUE` and use the same pair on all three webhooks. With Seerr's Authorization field, use `Authorization` as the name and the full value, including any `Bearer ` prefix. Never send your dashboard password or setup code as a webhook credential.
+**Webhook authentication is separate.** Use the same header on all webhooks. With Seerr's Authorization field, use `Authorization` as the name and the full value, including any `Bearer ` prefix. Never send your dashboard password or setup code as a webhook credential.
 
 ## Storage and recovery
 
 Stop Remediarr before backing up the private data directory. Restrict access to both the live files and the backup.
 
 - `web-auth.db` holds the administrator username, password hash and hashed session identifiers in SQLite. Keep this file when moving the installation. Use the [password reset command](#change-or-reset-your-password) if you lose access.
-- `web-ui.json` contains explicitly saved services and rules. API keys are stored as plaintext in this private file. Restrict its filesystem permissions and backups. Stored keys are never returned by the admin API. To restore deployment defaults, stop Remediarr and move this file out of the data directory.
-- `web-activity.json` retains up to 200 reports, including comments and media titles. It also preserves pending reviews and eligible import tracking. Active records are protected from eviction. If all 200 are active, new reports receive HTTP 503 until space is available.
+- `web-ui.json` contains saved services, instance mappings, rules and callback settings. It stores API keys and any generated webhook credential in plaintext. Restrict its filesystem permissions and backups. The dashboard never returns stored service API keys. To restore deployment defaults, stop Remediarr and move this file out of the data directory.
+- `web-activity.json` retains up to 200 reports, including comments and media titles. It also preserves pending reviews, outstanding quality questions and eligible import tracking. Active records are protected from eviction. If all 200 are active, new reports receive HTTP 503 until space is available.
 - `pending-searches.json` tracks search requests before file removal. On startup the server checks for missing media and retries only the corresponding searches. It does not repeat the deletion or queue removal. An interruption can leave an issue open for manual inspection.
 
-**Activity → Check imports** checks for missed import webhooks. Startup also checks automatically. Reconciliation requires an exact post-request history match, a current file and a matching open Seerr issue. Old imports do not count. Ambiguous multi-instance histories are skipped because local IDs can overlap. Keep import webhooks configured. Expired or interrupted records require manual inspection. A disabled import source, partial history, or a library change can prevent automatic closure.
+**Activity → Check imports** checks for missed import webhooks. Startup also checks automatically. Reconciliation requires an exact post-request history match, a current file and a matching open Seerr issue. Old imports do not count. Checks use the originating instance, even when local movie or episode IDs overlap. Older records without an instance ID can resume only against a matching, single ID 0 library. Keep import webhooks configured. Expired or interrupted records require manual inspection. A disabled import source, partial history, or a library change can prevent automatic closure.
 
 This is a single-admin, single-process interface. Do not point multiple workers at one data directory. Keep that directory outside the static asset tree. Exclude it and local `.env` files from commits and support archives.

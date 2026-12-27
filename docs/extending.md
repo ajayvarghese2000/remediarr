@@ -11,13 +11,17 @@ Keep feature code inside the application. The existing webhook handlers own sear
 | Matching, replacement and episode groups | `app/webhooks/handlers.py`, `app/webhooks/episode_groups.py` |
 | Connection metadata, read-only probes and TLS | `app/web/services.py`, `app/services/http_client.py` |
 | Validation, saved settings and runtime updates | `app/web/settings.py` |
+| Authenticated integration endpoints | `app/web/integrations.py` |
+| Seerr discovery, connection records and per-service IDs | `app/web/discovery.py`, `app/web/instances.py`, `app/services/arr_instances.py` |
+| Callback settings, credential generation and sequential setup | `app/web/webhooks.py` |
+| Remote webhook inspection, testing and creation | `app/web/provision.py` |
 | Review policy, transitions and reconciliation | `app/web/policy.py`, `activity.py`, `recovery.py` |
 | Durable file writes and missing-file search intents | `app/services/storage.py`, `search_journal.py` |
 | Administrator account and sessions | `app/web/accounts.py`, `app/web/auth.py` |
 | Setup wizard, account forms and API client | `app/web/static/account.js`, `session.js` |
 | Admin API and static mount | `app/web/router.py` |
 | Navigation, events and shared browser state | `app/web/static/dashboard.js`, `ui.js` |
-| Page modules | `overview.js`, `reports.js`, `connections.js`, `rules.js`, `webhooks.js` |
+| Page modules | `overview.js`, `reports.js`, `connections.js`, `instances.js`, `rules.js`, `webhooks.js` |
 
 ## Add a service
 
@@ -39,6 +43,15 @@ For example, a hypothetical optional service with an X-Api-Key status endpoint c
 
 The inspection callback receives parsed JSON. Validate the provider identity and return the version string or `None`. Raise `ValueError` for an unexpected response. Probes never follow redirects or expose response bodies. Add mock responses to `tests/test_web_services.py`. Verify that testing an unsaved address leaves the running client and stored settings unchanged. Use `service_client()` from `app/services/http_client.py` so normal requests and tests share the same certificate verification settings.
 
+## Extend discovery or webhook setup
+
+Use the pair `(service, Seerr server ID)` as the identity everywhere. A display name or list position can change. The dashboard uses keys such as `sonarr/3`. Environment configuration maps the primary server to ID 0 and reads numbered URLs until the first gap.
+
+- For another multi-instance service, register the client in `instances.MANAGERS` and extend the allowed service types and `isManager` in `instances.js`. Keep provider-specific Seerr fields in `discovery.py`. Return public connection data only, re-read credentials during import and test the full selection before persisting changes. Never reuse a saved key for a changed address.
+- Keep remote API calls in `provision.py`. A read-only check must not send a test. For creation, accept only a known empty configuration, test the callback, read settings again immediately before saving, then verify the saved result. Preserve disabled, custom and competing connections. The Seerr template fingerprint covers its canonical default JSON. Test upstream changes against a known default fixture before accepting another fingerprint.
+- The coordinator serialises setup and checks enabled services one at a time. Release `runtime.lock` before remote tests so callbacks can reach the application. Authenticate test notifications and return before normal processing. Keep API keys, webhook credentials and upstream response bodies out of status messages. Only the explicit authenticated reveal action returns a generated webhook value.
+- Use mock transports in `tests/test_web_instances.py` and `tests/test_web_provision.py`. Cover duplicate IDs, masked keys, changed settings during a test, rejected authentication, unexpected response bodies and read-back failures. Verify that repeat setup leaves existing senders untouched.
+
 ## Add a page or command
 
 1. Export a view function from a module under `app/web/static/`. It should render from the current state and escape untrusted strings with `esc` from `ui.js`.
@@ -53,7 +66,7 @@ Declare the environment field in `Settings`, its validated UI value in `Rules`, 
 
 Use the verified Seerr issue as the source for media identity. A review ID identifies a server-side snapshot. Never take a deletion target from an approval request. Store an intent before removing media. Mark a search accepted only when its command succeeds. Reconciliation can verify imports and retry missing-file searches through separate paths. Neither path may repeat a destructive action.
 
-For grouped replacements, pending keys identify a specific series, season and episode. An issue finishes only after the final outstanding key is confirmed. Retain other reports sharing a key. If changing the pending representation, update persistence and restart tests in the same change.
+Scope pending imports by service and instance before matching a local movie or episode. Keep the selected instance in the saved review and restart checks. A numbered callback for a different library must never complete an issue, even with identical local IDs. For grouped replacements, pending keys identify a specific series, season and episode. An issue finishes only after the final outstanding key is confirmed. Retain other reports sharing a key. If changing the pending representation, update persistence and restart tests in the same change.
 
 ## Run checks
 

@@ -6,39 +6,45 @@ Choose the [Python setup](README.md#quick-start) for a desktop installation, [Do
 
 Open [the local dashboard](http://127.0.0.1:8189/ui/) or your server's dashboard address. Choose an administrator username and confirm your password. A remote installation also asks for the [setup code](docs/operations.md#docker-compose). Select **Remember me** on a private device to stay signed in for up to 30 days.
 
-The account is required. You can skip any of the services, finish the wizard and return to **Connections** later.
+The account is required. You can skip the callback and service steps, finish the wizard and come back later.
 
-## 2. Connect the services
+## 2. Choose a callback address
 
-| Service | Where to look | When to connect it |
+**Remediarr URL** is the base address **Seerr, Radarr and Sonarr use to reach Remediarr**. Leave off `/ui/` and `/webhook/...`. Use `http://127.0.0.1:8189` only if every sender runs on the same host outside a separate container network. For other setups, see [LAN access](docs/web-ui.md#allow-connections-from-other-machines) or [Docker Compose](docs/operations.md#docker-compose).
+
+- **New installation** — Confirm the address, leave **Set up missing webhooks automatically** enabled and select **Save and continue**. Remediarr will check each service as you connect it.
+- **Existing installation** — Choose **Skip for now** to keep your current authentication unchanged. When you're ready, open **Webhooks** and follow the [upgrade steps](docs/web-ui.md#existing-deployments).
+
+> [!IMPORTANT]
+> Saving the address enables header authentication even if automatic setup is off. Any existing sender must supply the header. Remediarr leaves existing webhook configurations alone.
+
+## 3. Connect the services
+
+| Service | Where to find its API key | When to connect it |
 | --- | --- | --- |
 | Seerr or Jellyseerr | Settings → General | All reports |
 | Radarr | Settings → General → Security | Movies |
 | Sonarr | Settings → General → Security | TV |
-| Bazarr | Settings → General | Optional subtitle searches |
+| Bazarr | Settings → General | Optional subtitle searches on the primary libraries |
 
-Use separate credentials for your dashboard account, API keys and [webhooks](docs/operations.md#webhooks).
+1. Open **Seerr** in the wizard or under **Connections**. Enter the base URL reachable **from Remediarr**, such as `http://seerr:5055` on a shared Docker network or `https://media.example.org/seerr` behind a proxy. Enter the API key, select **Test connection** and then **Save**. Testing leaves the draft unsaved. For private certificates, see [HTTPS connections](docs/operations.md#https-connections).
+2. Saving Seerr opens a list of the Radarr and Sonarr instances it can find. Check their names, Seerr IDs, quality and addresses. If Seerr hides a key or you change a URL, enter the key for that address. Choose **Test and import selected**. Remediarr saves the selection only after every selected server passes its test. Existing entries stay as they are. Use **Find in Seerr** to refresh the list later.
+3. For manual setup, choose **Add Radarr** or **Add Sonarr**. Enter the name, [Seerr server ID and quality](docs/operations.md#multiple-instances), URL and API key. Test and save each one. You need at least one enabled media manager. Select **Continue** and **Open dashboard** when ready.
 
-1. Select a service in the wizard or under **Connections**. Enter its base URL and API key. Use the address reachable from the Remediarr host. Examples include `http://127.0.0.1:5055` on the same machine, `http://seerr:5055` on a shared Docker network or `https://media.example.org/seerr` behind a proxy.
-2. Choose **Test connection**. You can correct and retest the values without saving them. For private HTTPS certificates, see [HTTPS connections](docs/operations.md#https-connections).
-3. Choose **Save** when ready. Repeat for Seerr and at least one media manager. To check a saved connection later, select **Test** on its card.
-
-## 3. Run a test without removing media
+## 4. Test a report without removing media
 
 1. In **Rules**, enable **Require manual approval**, **Search only** and **Use Seerr issue type**. Check that **Video** is selected and choose **Save changes**.
-2. In **Webhooks**, copy the Seerr endpoint. Both Seerr and Jellyseerr use `/webhook/jellyseerr`.
-3. In Seerr, open **Settings → Notifications → Webhooks**. Use the copied URL, the **POST** method and the default payload. Select **Issue Reported** and leave comment notifications off. If you configured a webhook header, [set it on each sender](docs/operations.md#webhooks).
-4. Send a test notification and save the webhook. Test events check routing and authentication. They do not appear in the review queue.
-5. Report a **Video** issue on a test movie or a specific episode in Seerr. Try “The video freezes after the opening credits.”
-6. Open **Review queue** and verify the title and action. Choose **Dismiss** to end the test without starting a search. Dismissal leaves the issue open, so close the test issue in Seerr when finished.
+2. In **Webhooks**, save the callback address if you skipped it. Choose **Check status** to inspect the saved connections. **Set up missing** can test and create absent webhooks. If you see **Check manually**, check the sender's settings against the [event and header guide](docs/operations.md#webhooks). Test notifications leave the review queue empty.
+3. Report a **Video** issue on a test movie or a specific episode in Seerr. Try “The HD copy freezes after the opening credits.”
+4. Open **Review queue** and verify the title, server ID and action. Choose **Dismiss** to finish without starting a search. Dismissal leaves the issue open, so close the test issue in Seerr when finished.
 
-## 4. Choose how to handle real reports
+## 5. Choose how to handle real reports
 
 **Search only** preserves existing files. Approving a report in this mode still sends a real search request. Your media manager's quality profile determines whether a new release qualifies.
 
-**Replacement** can remove the existing file before a new copy is found. Leave manual approval enabled until you have checked the [processing rules](docs/web-ui.md#processing-rules) and confirmed the correct library is selected. For standard and 4K copies, see [multiple instances](docs/operations.md#multiple-instances).
+**Replacement** can remove the existing file before a new copy is found. Leave manual approval enabled until you have checked the [processing rules](docs/web-ui.md#processing-rules) and confirmed the correct library is selected.
 
-To track a replacement through to import, configure On Import and On Upgrade on each media manager, then enable **Wait for an import**. Use **Activity** to follow progress.
+To track replacements through to import, enable **Wait for an import** in **Rules** and check **Webhooks** for each server. Use **Activity** to follow progress.
 
 ## If a report is missing
 

@@ -64,6 +64,7 @@ class Settings(BaseSettings):
 
     # Management routes are absent unless explicitly enabled.
     WEB_UI_ENABLED: bool = False
+    WEB_UI_HOST: str = "127.0.0.1"
     WEB_UI_SETUP_CODE: Optional[str] = Field(default=None, repr=False, exclude=True)
     WEB_UI_TOKEN: Optional[str] = Field(default=None, repr=False, exclude=True)
     WEB_UI_DIR: Path = Path("data")

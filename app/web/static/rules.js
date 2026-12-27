@@ -80,6 +80,10 @@ function keywordLists(media)
  */
 export function rules()
 {
+    const imports = data.security?.automatic && data.security.base_url
+        ? "Saving this option sets up missing import webhooks. Review existing ones in Webhooks."
+        : "Configure import webhooks in Webhooks.";
+
     return `<form id="rules-form" class="stack settings">
         <section class="panel">
             <div class="panel-heading"><h2>Processing</h2></div>
@@ -93,7 +97,7 @@ export function rules()
             ${toggle("by_type", "Use Seerr issue type", "Use Video, Audio or Subtitles for replacements and Other for search only. Ignore keyword lists.")}
             ${toggle("blocklist", "Blocklist bad releases", "Try to mark the original download as failed before a replacement search.")}
             ${toggle("cleanup_queue", "Remove matching queue items", "During replacement, cancel and blocklist matching in-progress downloads. Leave off to keep ongoing downloads. Search only always skips this.")}
-            ${toggle("confirm_import", "Wait for an import", "Keep supported issues open until Sonarr or Radarr confirms the import. Requires import webhooks.")}
+            ${toggle("confirm_import", "Wait for an import", "Keep supported issues open until Sonarr or Radarr confirms the import. " + imports)}
             <label class="toggle">
                 <span><strong>Import window in days</strong><small>Stop tracking unconfirmed imports after this many days. The issue stays open.</small></span>
                 <input type="number" name="pending_days" min="1" max="90" value="${esc(data.rules.pending_days)}" required>

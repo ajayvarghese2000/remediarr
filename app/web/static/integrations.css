@@ -1,0 +1,233 @@
+/* Connections and discovery */
+
+.connection-top, .hook-row, .manager-empty, .candidate-title
+{
+    overflow-wrap: anywhere;
+}
+
+.connection-top .badge
+{
+    margin-left: auto;
+}
+
+.connection .actions
+{
+    gap: 8px;
+}
+
+.manager-heading
+{
+    margin: 30px 0 14px;
+}
+
+.manager-empty
+{
+    display: grid;
+    justify-items: center;
+    padding: 36px 18px;
+    text-align: center;
+    gap: 8px;
+    border-style: dashed;
+    background: #16161e;
+}
+
+.manager-empty > div
+{
+    display: flex;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.manager-empty p
+{
+    font-size: 13px;
+}
+
+.instance-fields
+{
+    display: grid;
+    gap: 14px;
+    grid-template-columns: 1fr 1.3fr;
+    margin-bottom: 6px;
+}
+
+.instance-fields input, .instance-fields select
+{
+    display: block;
+    width: 100%;
+    margin-top: 8px;
+}
+
+#service-form .toggle, #webhook-form .toggle
+{
+    padding: 14px 0;
+    border-block: 1px solid var(--line);
+    margin: 0;
+}
+
+dialog:has(#discovery)
+{
+    width: min(550px, 94vw);
+}
+
+#discovery .callout
+{
+    margin: 18px 24px 0;
+}
+
+#discovery .stack
+{
+    gap: 14px;
+}
+
+.candidate
+{
+    margin: 0;
+    min-width: 0;
+    padding: 0;
+    border-radius: 11px;
+    border: 1px solid #393949;
+    background: #17171f;
+}
+
+.candidate:has(input:checked)
+{
+    border-color: var(--accent);
+    background: #242132;
+}
+
+.candidate-title
+{
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    padding: 14px;
+}
+
+.candidate-title:has(input)
+{
+    cursor: pointer;
+}
+
+.candidate-title span
+{
+    flex: 1;
+}
+
+.candidate-title input
+{
+    margin: 0;
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    accent-color: var(--accent);
+}
+
+.candidate-title .attention
+{
+    color: var(--amber);
+}
+
+.candidate-fields
+{
+    padding: 0 14px 14px;
+    display: grid;
+    gap: 12px;
+}
+
+.candidate-fields:has(:disabled)
+{
+    display: none;
+}
+
+.candidate-fields small, #webhook-form label > small
+{
+    margin-top: 6px;
+}
+
+/* Webhook configuration and status */
+
+#webhook-progress:empty
+{
+    display: none;
+}
+
+.hook-row
+{
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
+}
+
+.hook-row + .hook-row
+{
+    border-top: 1px solid var(--line);
+    padding-top: 19px;
+}
+
+.manual
+{
+    margin: 0;
+    border: 0;
+}
+
+.manual summary
+{
+    padding: 0;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.manual p
+{
+    margin-top: 8px;
+    color: var(--soft);
+    font-size: 13px;
+}
+
+.manual + div
+{
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+}
+
+.manual + div p
+{
+    margin-top: 5px;
+}
+
+.callout .link
+{
+    display: flex;
+    margin-top: 6px;
+}
+
+@media (max-width: 590px)
+{
+    .manager-heading .actions
+    {
+        gap: 8px;
+    }
+
+    dialog:has(#discovery, #service-form) .stack
+    {
+        padding: 16px;
+        gap: 14px;
+    }
+
+    .candidate-title
+    {
+        gap: 10px;
+        padding: 12px;
+    }
+
+    .instance-fields
+    {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .connection-top
+    {
+        gap: 8px;
+    }
+}

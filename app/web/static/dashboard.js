@@ -4,13 +4,14 @@
 
 import { icon } from "./icons.js";
 import { $, ago, checks, data, dialog, esc, filters, modal, notice, shell, update } from "./ui.js";
-import { accountForm, brand, login, setupAccount, setupFinish, setupServices, setupBlocked } from "./account.js";
+import { accountForm, brand, login, setupAccount, setupFinish, setupServer, setupServices, setupBlocked } from "./account.js";
 import { api, submitAccount } from "./session.js";
 import { overview } from "./overview.js";
 import { reports, reportDialog, reportList } from "./reports.js";
 import { connections, serviceDialog } from "./connections.js";
+import { discover, readConnection, readImport, savedServices, updateCandidate } from "./instances.js";
 import { rules, readRules } from "./rules.js";
-import { webhooks } from "./webhooks.js";
+import { editWebhooks, hookSummary, showSecret, updateWebhooks, webhooks } from "./webhooks.js";
 
 const REFRESH_INTERVAL_MS = 15000;
 
@@ -24,11 +25,19 @@ const pages =
     webhooks: { title: "Webhooks",     view: webhooks,    group: "Configuration" }
 };
 
+const setupNavigation =
+{
+    "setup-server": setupServer,
+    "setup-later":  setupServices,
+    "setup-back":   setupServices,
+    "setup-next":   setupFinish
+};
+
 let generation = 0;
 let lastUpdated;
 let refreshing = false;
 let queuedRefresh = false;
-let showSummary = false;
+let setupStep = setupServer;
 
 /**
  * @brief Match the URL fragment to a registered page.
@@ -48,7 +57,7 @@ function page()
 function signIn(message = "")
 {
     generation++;
-    showSummary = false;
+    setupStep = setupServer;
     queuedRefresh = false;
     resetFilters();
     update(null);
@@ -138,7 +147,7 @@ function layout()
     if (!data.setup_complete)
     {
         document.title = "Set up Remediarr";
-        shell.innerHTML = showSummary ? setupFinish() : setupServices();
+        shell.innerHTML = setupStep();
         return;
     }
 
@@ -209,18 +218,33 @@ function paint()
  */
 async function checkService(name)
 {
-    const service = data.services[name];
-    if (!service.configured)
+    const service = savedServices()[name];
+    if (!service.configured || service.enabled === false)
     {
         delete checks[name];
         return;
     }
 
     const requestGeneration = generation;
-    const result = await api(`services/${name}/test`, { url: service.url });
+    const { url, id, quality, enabled } = service;
+    let result;
+    try
+    {
+        result = service.service
+            ? await api("instances/test", { service: service.service, id, original_id: id, name: service.name, url, quality, enabled })
+            : await api(`services/${name}/test`, { url });
+    }
+    catch (error)
+    {
+        if (error.code === 401)
+        {
+            throw error;
+        }
+        result = { ok: false, message: error.message };
+    }
 
     // The service address may have changed during the request.
-    if (generation === requestGeneration && data?.services[name]?.url === service.url)
+    if (generation === requestGeneration && data && savedServices()[name]?.url === service.url)
     {
         checks[name] = result;
     }
@@ -258,11 +282,15 @@ async function refresh(probe = true)
 
         const firstLoad = !data;
         const changed = firstLoad || JSON.stringify(state) !== JSON.stringify(data);
+        if (firstLoad && !state.setup_complete && state.security.base_url)
+        {
+            setupStep = setupServices;
+        }
         update(state);
         lastUpdated = Date.now() / 1000;
 
         // Keep unsaved form values and open reports intact.
-        const editing = modal.open || page() === "rules";
+        const editing = page() === "rules" || $("#webhook-form[data-dirty], #webhook-form[data-busy]") || (modal.open && !$("#discovery"));
         if (firstLoad || !state.setup_complete || !$("#view") || (!editing && (changed || probe)))
         {
             layout();
@@ -274,10 +302,18 @@ async function refresh(probe = true)
 
         if (probe && state.setup_complete)
         {
-            await Promise.all(Object.keys(data.services).map(checkService));
+            const services = savedServices();
+            for (const key of Object.keys(checks))
+            {
+                if (!services[key])
+                {
+                    delete checks[key];
+                }
+            }
+            await Promise.all(Object.keys(services).map(checkService));
 
             const showChecks = page() === "overview" || page() === "services";
-            if (requestGeneration === generation && data?.setup_complete && !modal.open && showChecks)
+            if (requestGeneration === generation && data?.setup_complete && (!modal.open || $("#discovery")) && showChecks)
             {
                 paint();
             }
@@ -377,12 +413,12 @@ async function run(button, operation)
 /**
  * @brief Check that a result still belongs to the current draft.
  * @param {HTMLFormElement} form Connection details.
- * @param {object} values Submitted URL and key.
- * @return {boolean} True if both fields are unchanged.
+ * @param {object} values Submitted connection details.
+ * @return {boolean} True if all fields are unchanged.
  */
 function matchesDraft(form, values)
 {
-    return form.isConnected && form.elements.url.value.trim() === values.url && form.elements.key.value === values.key;
+    return form.isConnected && modal.open && JSON.stringify(readConnection(form)) === JSON.stringify(values);
 }
 
 /**
@@ -394,8 +430,9 @@ function matchesDraft(form, values)
 async function saveService(form, test)
 {
     const name = form.dataset.name;
-    const values = Object.fromEntries(new FormData(form));
-    values.url = values.url.trim();
+    const values = readConnection(form);
+    const path = values.service ? "instances" : "services/" + name;
+    const requestGeneration = generation;
 
     const output = form.querySelector(".test-result");
     output.className = "test-result";
@@ -405,7 +442,7 @@ async function saveService(form, test)
     let result;
     try
     {
-        result = await api("services/" + name + "/" + action, values);
+        result = await api(path + "/" + action, values);
     }
     catch (error)
     {
@@ -428,7 +465,42 @@ async function saveService(form, test)
         return;
     }
 
-    if (!data)
+    if (!data || requestGeneration !== generation)
+    {
+        return;
+    }
+
+    delete checks[name];
+    const saved = (values.name || data.services[name].name) + " settings saved";
+    const summary = hookSummary(result.hooks);
+    if (name === "seerr" && modal.open && form.isConnected)
+    {
+        await Promise.all([discover([saved, summary].filter(Boolean).join(" · ")), refresh()]);
+        return;
+    }
+    if (form.isConnected)
+    {
+        modal.close();
+    }
+    notice([saved, summary].filter(Boolean).join(" · "));
+    await refresh();
+}
+
+/**
+ * @brief Import explicitly selected servers after the server tests them.
+ * @param {HTMLFormElement} form Discovery preview.
+ * @return {Promise<void>}
+ */
+async function importInstances(form)
+{
+    const values = readImport(form);
+    const requestGeneration = generation;
+    const status = form.querySelector(".test-result");
+    status.className = "test-result";
+    status.textContent = "Testing selected instances…";
+    const result = await api("instances/import", values);
+
+    if (requestGeneration !== generation)
     {
         return;
     }
@@ -436,9 +508,7 @@ async function saveService(form, test)
     {
         modal.close();
     }
-
-    delete checks[name];
-    notice(data.services[name].name + " settings saved");
+    notice(["Instances imported", hookSummary(result.hooks)].filter(Boolean).join(" · "));
     await refresh();
 }
 
@@ -460,10 +530,14 @@ async function saveRules(form)
         }
     }
 
-    await api("rules", next);
-    data.rules = next;
-    paint();
-    notice("Rules saved");
+    const result = await api("rules", next);
+    if (data)
+    {
+        data.rules = next;
+        data.hooks = result.hooks || data.hooks;
+        paint();
+        notice(["Rules saved", hookSummary(result.hooks)].filter(Boolean).join(" · "));
+    }
 }
 
 /**
@@ -507,6 +581,14 @@ function resetFilters()
 async function handleAction(options)
 {
     const { action, id, name } = options;
+    if (Object.hasOwn(setupNavigation, action))
+    {
+        setupStep = setupNavigation[action];
+        layout();
+        window.scrollTo(0, 0);
+        return;
+    }
+
     switch (action)
     {
         case "refresh":
@@ -525,33 +607,53 @@ async function handleAction(options)
             dialog("Account", accountForm(data.username));
             break;
 
-        case "setup-next":
-        case "setup-back":
-            showSummary = action === "setup-next";
-            layout();
-            window.scrollTo(0, 0);
-            break;
-
         case "setup-skip":
         case "setup-done":
             await api("auth/complete", {});
-            showSummary = false;
+            setupStep = setupServer;
             update(null);
             await refresh();
             break;
 
         case "check-service":
             await checkService(name);
-            if (data && checks[name])
+            if (data && checks[name] && savedServices()[name])
             {
                 const result = checks[name];
-                notice(data.services[name].name + " · " + result.message, !result.ok);
+                notice(savedServices()[name].name + " · " + result.message, !result.ok);
                 if (page() === "services")
                 {
                     paint();
                 }
             }
             break;
+
+        case "connections":
+            location.hash = "services";
+            break;
+
+        case "discover":
+            await discover();
+            break;
+
+        case "check-hooks":
+        case "setup-hooks":
+            if (await updateWebhooks(action === "setup-hooks" ? "setup" : "check"))
+            {
+                paint();
+            }
+            break;
+
+        case "reveal-secret":
+        {
+            const form = $("#webhook-form");
+            const secret = await api("webhooks/secret", {});
+            if (form.isConnected && !modal.open)
+            {
+                showSecret(secret);
+            }
+            break;
+        }
 
         case "logout":
             await api("auth/logout", {});
@@ -629,9 +731,24 @@ document.addEventListener("input", event =>
         $("#results").innerHTML = reportList();
     }
 
-    if (target.closest("#service-form"))
+    const service = target.closest("#service-form");
+    if (service)
     {
+        const { url, key } = service.elements;
+        key.required = !url.defaultValue || url.value.trim() !== url.defaultValue || key.dataset.saved !== "true";
         $(".test-result").textContent = "";
+    }
+
+    const row = target.closest(".candidate");
+    if (row)
+    {
+        updateCandidate(row);
+    }
+
+    const form = target.closest("#webhook-form");
+    if (form)
+    {
+        editWebhooks(form);
     }
 });
 
@@ -642,7 +759,7 @@ document.addEventListener("submit", event =>
 
     run(event.submitter, async () =>
     {
-        switch (form.id)
+        switch (form.getAttribute("id"))
         {
             case "login-form":
             case "setup-form":
@@ -664,6 +781,21 @@ document.addEventListener("submit", event =>
 
             case "service-form":
                 await saveService(form, false);
+                break;
+
+            case "import-form":
+                await importInstances(form);
+                break;
+
+            case "webhook-form":
+                if (await updateWebhooks("config"))
+                {
+                    if (!data.setup_complete)
+                    {
+                        setupStep = setupServices;
+                    }
+                    await refresh(false);
+                }
                 break;
 
             case "rules-form":
@@ -722,11 +854,17 @@ document.addEventListener("keydown", event =>
     }
 });
 
-modal.addEventListener("close", () => modal.replaceChildren());
+modal.addEventListener("close", () =>
+{
+    if (!modal.open)
+    {
+        modal.replaceChildren();
+    }
+});
 
 setInterval(() =>
 {
-    if (!data?.setup_complete || document.hidden || modal.open || page() === "rules")
+    if (!data?.setup_complete || document.hidden || modal.open || page() === "rules" || $("#webhook-form[data-dirty], #webhook-form[data-busy]"))
     {
         return;
     }

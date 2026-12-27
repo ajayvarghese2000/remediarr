@@ -30,16 +30,16 @@ python -m app.web
 
 Open [http://127.0.0.1:8189/ui/](http://127.0.0.1:8189/ui/) and create your administrator username and password. You can connect your library in the setup wizard or skip ahead and use **Connections** later.
 
-Keep the terminal open while Remediarr runs. Next time, just run `python -m app.web`. If Seerr runs in a container or on another machine, follow the [server setup guide](docs/operations.md#docker-compose).
+Keep the terminal open while Remediarr runs. Next time, run `python -m app.web`. If Seerr runs on another machine or in a container, see [LAN access](docs/web-ui.md#allow-connections-from-other-machines) or [Docker Compose](docs/operations.md#docker-compose).
 
 For automatic processing without the dashboard, follow the [headless setup guide](docs/operations.md#headless-setup).
 
 ## Your first report
 
-1. Connect **Seerr** or **Jellyseerr** and at least one of **Radarr** (movies) or **Sonarr** (TV). **Bazarr** is optional for subtitles. Enter the HTTP or HTTPS base URL and API key, then choose **Test connection**. Only **Save** applies the changes.
-2. In **Rules**, enable **Require manual approval** and **Search only** while testing. Choose **Use Seerr issue type** to accept a Video report without requiring specific keywords.
-3. In **Webhooks**, copy the Seerr URL. In Seerr, open **Settings → Notifications → Webhooks**, select **POST** and enable **Issue Reported**. Keep the default JSON payload. Send a test notification to check the connection.
-4. Report a problem on a title in Seerr. Open **Review queue** to see what Remediarr proposes. **Dismiss** leaves the issue open in Seerr without changing any files.
+1. In the wizard or **Webhooks**, confirm the **Remediarr URL** that Seerr can reach. Leave **Set up missing webhooks automatically** on to create missing connections. Saving enables webhook authentication. If you already have webhooks, [check the upgrade steps](docs/web-ui.md#existing-deployments) first.
+2. Test and save **Seerr**. Remediarr lists the Radarr and Sonarr servers it finds. Select the ones you want and choose **Test and import selected**, or [add them manually](SETUP.md#3-connect-the-services). You can connect separate HD and 4K servers.
+3. In **Rules**, enable **Require manual approval**, **Search only** and **Use Seerr issue type** while testing. In **Webhooks**, choose **Check status**. [Review any existing webhooks](docs/operations.md#webhooks) in the sending service.
+4. Report a **Video** problem in Seerr. If you have two copies, specify the affected one, for example “Movie X freezes at 02:15 on 4K.” Check the target server in **Review queue**. **Dismiss** leaves the issue open in Seerr without changing any files.
 
 | Test a connection | Review a report |
 | :---: | :---: |
@@ -58,7 +58,7 @@ For automatic processing without the dashboard, follow the [headless setup guide
 | Identify a fake or poor-quality release | Use the **Video** issue type, or switch to keyword matching and add `fake` and `bad quality` to Video. |
 | Avoid downloading the same release again | Enable **Blocklist bad releases** in replacement mode. Remediarr needs a matching entry in download history. |
 | Keep the issue open until a replacement arrives | Enable **Wait for an import** and configure [import webhooks](docs/operations.md#webhooks) on each media manager. A group of episodes waits for every tracked import. |
-| Try a subtitle fix first | Connect **Bazarr** and accept **Subtitles** reports. If Bazarr cannot handle a report, Remediarr can fall back to replacing the video. |
+| Try a subtitle fix first | Connect **Bazarr** for the primary libraries (ID 0). If Bazarr fails there, Remediarr can fall back to replacing the video. |
 
 ## Track the result
 

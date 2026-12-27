@@ -17,7 +17,7 @@
 
 .account-card.setup
 {
-    width: min(100%, 536px);
+    width: min(100%, 560px);
 }
 
 .account-art
@@ -121,7 +121,7 @@
 
 .setup-steps li:not(:last-child)
 {
-    flex: 1;
+    flex: 1 0 auto;
 }
 
 .setup-steps li:not(:last-child)::after
@@ -218,6 +218,13 @@
     color: var(--accent);
 }
 
+.setup-add
+{
+    justify-content: flex-start;
+    margin: -8px 0 24px;
+    gap: 8px;
+}
+
 .setup-list small
 {
     margin-top: 3px;
@@ -283,7 +290,7 @@
     }
 }
 
-@media (max-width: 380px)
+@media (max-width: 490px)
 {
     .setup-steps li
     {
@@ -292,7 +299,7 @@
 
     .setup-steps li:last-child
     {
-        flex: 1;
+        flex: 1 0 auto;
     }
 
     .setup-steps li:not(:last-child)::after

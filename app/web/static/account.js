@@ -4,8 +4,11 @@
 
 import { icon, serviceLogo } from "./icons.js";
 import { data, esc } from "./ui.js";
+import { addButtons } from "./connections.js";
+import { discoverButton, mapping, savedServices } from "./instances.js";
+import { hookSummary, webhookForm } from "./webhooks.js";
 
-const STEPS = ["Account", "Connections", "Finish"];
+const STEPS = ["Account", "Server", "Connections", "Finish"];
 
 const REMEMBER = '<label class="remember"><input type="checkbox" name="remember">Remember me for 30 days</label>';
 const FORM_ERROR = '<p class="form-error error" role="alert"></p>';
@@ -135,33 +138,46 @@ export function setupAccount(requireCode = false)
 }
 
 /**
+ * @brief Confirm an address for incoming webhooks before configuring services.
+ * @return {string} Callback setup page.
+ */
+export function setupServer()
+{
+    return page("Where can services reach you?", webhookForm(true), 2);
+}
+
+/**
  * @brief Open the regular connection editor for each registered service.
  * @return {string} Service setup page.
  */
 export function setupServices()
 {
-    const services = Object.entries(data.services).map(([name, service]) =>
+    const services = Object.entries(savedServices()).map(([name, service]) =>
     {
-        const status = service.configured ? "Saved" : "Set up";
+        const saved = service.configured && service.enabled !== false;
+        const status = service.enabled === false ? "Disabled" : saved ? "Saved" : "Set up";
+        const description = service.service ? mapping(service) : esc(service.description);
         const hint = service.optional ? " · Optional" : "";
 
         return `<button class="setup-service" data-service="${esc(name)}">
-            ${serviceLogo(name)}
+            ${serviceLogo(service.service || name)}
             <span>
                 <strong>${esc(service.name)}</strong>
-                <small>${esc(service.description)}${hint}</small>
+                <small>${description}${hint}</small>
             </span>
-            <span class="${service.configured ? "success" : "link"}">${status}${icon("chevron", 15)}</span>
+            <span class="${saved ? "success" : "link"}">${status}${icon("chevron", 15)}</span>
         </button>`;
     });
 
     return page("Connect your services", `
-        <p>Connect Seerr and at least one media manager. Test each connection before saving, or set it up later.</p>
+        <p>Save Seerr to find your Radarr and Sonarr instances. Choose which to import, or add them manually.</p>
         <div class="setup-list">${services.join("")}</div>
+        <div class="actions setup-add">${discoverButton()}${addButtons()}</div>
         <div class="actions">
+            <button class="link" data-action="setup-server">Back</button>
             <button class="link" data-action="setup-skip">Skip for now</button>
             <button class="primary" data-action="setup-next">Continue ${icon("arrow", 17)}</button>
-        </div>`, 2);
+        </div>`, 3);
 }
 
 /**
@@ -170,7 +186,8 @@ export function setupServices()
  */
 export function setupFinish()
 {
-    const saved = Object.values(data.services).filter(service => service.configured);
+    const saved = Object.values(savedServices()).filter(service => service.configured && service.enabled !== false);
+    const summary = hookSummary(data.hooks) || "Open Webhooks to check the callback address and finish setup.";
     const names = saved.map(service => service.name).join(", ");
     const connections = data.ready ? "Saved connections" : "Finish connecting your services";
     const hint = data.ready ? "" : "Open Connections to set up Seerr and a media manager.";
@@ -193,13 +210,13 @@ export function setupFinish()
             </div>
             <div class="setup-summary">
                 ${icon("webhooks", 20)}
-                <div><strong>Send reports from Seerr</strong><small>Open Webhooks and copy the Remediarr URL into Seerr’s notification settings.</small></div>
+                <div><strong>Send reports from Seerr</strong><small>${esc(summary)}</small></div>
             </div>
         </div>
         <div class="actions">
             <button class="link" data-action="setup-back">Back</button>
             <button class="primary" data-action="setup-done">Open dashboard ${icon("arrow", 17)}</button>
-        </div>`, 3);
+        </div>`, 4);
 }
 
 /**

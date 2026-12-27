@@ -13,8 +13,14 @@ _clean_pending  # tests/test_router_auth.py — pytest autouse fixture
 _stub_series  # tests/test_all_seasons_season0.py — pytest autouse fixture
 _fast_retries  # tests/test_health_multi_instance.py — pytest autouse fixture
 
-# FastAPI route decorators and middleware in app/web/router.py
+# FastAPI route decorators, dependencies and middleware
 save_rules
+sonarr_instance_webhook
+radarr_instance_webhook
+import_instances
+configure_hooks
+reveal_header
+setup_hooks
 disable_service
 reconcile_imports
 dashboard
@@ -25,6 +31,7 @@ model_config
 validate_issue_types
 validate_keywords
 check_url
+check_name
 SEERR_CLOSE_ISSUES
 SEERR_COMMENT_ON_ACTION
 REMEDIARR_ISSUE_COOLDOWN_SEC

@@ -7,15 +7,16 @@ import assert from "node:assert/strict";
 
 // Initialise the document before importing the dashboard modules.
 const modal = { open: true, innerHTML: "" };
-globalThis.document = { querySelector: selector => selector === "#modal" ? modal : null };
+globalThis.document = { querySelector: selector => selector === "#modal" ? modal : null, querySelectorAll: () => [] };
 globalThis.location = { hash: "#overview", href: "http://localhost:8189/ui/" };
 
-const { update, filters, esc, badge, ago } = await import("../app/web/static/ui.js");
+const { update, checks, filters, esc, badge, ago } = await import("../app/web/static/ui.js");
 const { reports, rows } = await import("../app/web/static/reports.js");
 const { overview } = await import("../app/web/static/overview.js");
-const { connections, serviceDialog } = await import("../app/web/static/connections.js");
-const { login, setupAccount, setupServices, setupFinish, accountForm } = await import("../app/web/static/account.js");
-const { webhooks } = await import("../app/web/static/webhooks.js");
+const { connections, serviceCard, serviceDialog } = await import("../app/web/static/connections.js");
+const { importForm, readConnection, readImport, savedServices, updateCandidate } = await import("../app/web/static/instances.js");
+const { login, setupAccount, setupServer, setupServices, setupFinish, accountForm } = await import("../app/web/static/account.js");
+const { editWebhooks, hookSummary, showSecret, updateWebhooks, webhooks } = await import("../app/web/static/webhooks.js");
 const { rules } = await import("../app/web/static/rules.js");
 
 const base =
@@ -31,6 +32,15 @@ const base =
     activity: [],
     security: {}
 };
+
+const hd =
+{
+    service: "sonarr", id: 0, name: "TV HD", quality: "standard",
+    url: "https://tv.local/sonarr", configured: true, enabled: true
+};
+
+const uhd = { ...hd, id: 7, name: "TV 4K", quality: "4k", url: "https://tv4k.local" };
+const movie = { ...hd, service: "radarr", name: "Movies", url: "http://movies:7878" };
 
 const item =
 {
@@ -222,4 +232,233 @@ test("report times use whole minutes, hours or days", context =>
     assert.equal(ago(99940), "1m ago");
     assert.equal(ago(96400), "1h ago");
     assert.equal(ago(13600), "1d ago");
+});
+
+
+test("the server step suggests a callback base and requires explicit confirmation before setup", () =>
+{
+    const original = location.href;
+    try
+    {
+        location.href = "https://admin:pass@nas.local:8189/apps/remediarr/ui/?key=private#setup";
+        update({ ...base, security: { automatic: true } });
+        const page = setupServer();
+        assert.match(page, /aria-current="step"[^>]*>\s*<span>2<\/span>Server/);
+        assert.match(page, /data-action="setup-later"/);
+        assert.match(page, /Saving enables webhook authentication/);
+        assert.match(page, /Existing webhooks always stay unchanged/);
+        assert.match(field(page, "base_url"), /value="https:\/\/nas.local:8189\/apps\/remediarr"/);
+        assert.match(field(page, "base_url"), /required/);
+        assert.match(field(page, "automatic"), /checked/);
+        assert.doesNotMatch(page, /admin:pass|private|setup-hooks|reveal-secret/);
+
+        const settings = webhooks();
+        assert.match(settings, /data-action="check-hooks" disabled/);
+        assert.match(settings, /data-action="setup-hooks" disabled/);
+    }
+    finally
+    {
+        location.href = original;
+    }
+});
+
+test("HD and 4K servers use separate connection keys including ID zero", () =>
+{
+    const disabled = { ...uhd, id: 9, name: "Old TV", enabled: false };
+    const services = { ...base.services, seerr: { name: "Seerr", configured: true } };
+    update({ ...base, services, instances: [hd, movie, uhd, disabled] });
+    assert.deepEqual(Object.keys(savedServices()), ["seerr", "sonarr/0", "radarr/0", "sonarr/7", "sonarr/9"]);
+    for (const page of [connections(), setupServices()])
+    {
+        assert.match(page, /data-action="discover"/);
+        assert.match(page, /data-service="sonarr"/);
+        assert.match(page, /data-service="radarr"/);
+        assert.match(page, /data-service="sonarr\/0"/);
+        assert.match(page, /data-service="radarr\/0"/);
+        assert.match(page, /4K · Seerr ID 7/);
+        assert.match(page, /Disabled/);
+    }
+    assert.doesNotMatch(connections(), /data-name="sonarr\/9"/);
+    assert.doesNotMatch(setupFinish(), /Old TV/);
+    assert.match(serviceCard("radarr"), /data-service="radarr\/0"/);
+    checks["sonarr/0"] = { ok: true };
+    checks["sonarr/7"] = { ok: false };
+    assert.match(serviceCard("sonarr"), /data-action="connections"/);
+    assert.match(serviceCard("sonarr"), /1 of 2 online/);
+    delete checks["sonarr/0"];
+    delete checks["sonarr/7"];
+});
+
+test("instance edits preserve the original ID on remap and never render saved keys", () =>
+{
+    update({ ...base, instances: [{ ...hd, key: "hidden-key" }, uhd] });
+    serviceDialog("sonarr/0");
+    const edit = modal.innerHTML;
+    assert.doesNotMatch(edit, /hidden-key/);
+    assert.match(field(edit, "id"), /value="0"/);
+    assert.match(field(edit, "name"), /value="TV HD"/);
+    assert.match(field(edit, "enabled"), /checked/);
+    assert.doesNotMatch(field(edit, "key"), /required/);
+
+    serviceDialog("sonarr/7");
+    assert.match(modal.innerHTML, /value="4k" selected/);
+    serviceDialog("sonarr");
+    assert.match(field(modal.innerHTML, "key"), /required/);
+    assert.match(field(modal.innerHTML, "id"), /required/);
+    assert.doesNotMatch(modal.innerHTML, /tv4k|TV HD/);
+
+    const form =
+    {
+        dataset: { name: "sonarr/0" },
+        elements:
+        {
+            enabled: { checked: false }, id: { value: "8" }, quality: { value: "4k" },
+            name: { value: "Cinema" }, url: { value: " https://tv.local/sonarr " }, key: { value: "" }
+        }
+    };
+    assert.deepEqual(readConnection(form),
+    {
+        service: "sonarr", original_id: 0, id: 8, quality: "4k",
+        name: "Cinema", url: hd.url, key: "", enabled: false
+    });
+    form.dataset.name = "sonarr";
+    assert.equal(Object.hasOwn(readConnection(form), "original_id"), false);
+});
+
+test("Seerr previews exclude existing mappings and escape untrusted labels and errors", () =>
+{
+    update({ ...base, instances: [movie, uhd] });
+    const page = importForm(
+    {
+        instances:
+        [
+            { ...hd, has_key: false, name: "<img>", key: "sensitive" },
+            { ...movie, existing: true },
+            { ...uhd, existing: true, conflict: true }
+        ],
+        errors: ["Cannot connect <script>"]
+    });
+    assert.equal(page.match(/name="selected"/g).length, 1);
+    assert.doesNotMatch(field(page, "selected"), /checked/);
+    assert.match(page, /API key required/);
+    assert.match(page, /Check saved mapping/);
+    assert.match(page, /Already saved/);
+    assert.match(page, /&lt;img&gt;/);
+    assert.match(page, /Cannot connect &lt;script&gt;/);
+    assert.doesNotMatch(page, /<script>|<img>|sensitive/);
+    assert.doesNotMatch(importForm({ instances: [], errors: [] }), /Test and import selected/);
+});
+
+test("import requests contain only selected IDs and manually supplied credentials", () =>
+{
+    const row =
+    {
+        dataset: { service: "sonarr", serverId: "0", hasKey: "true" },
+        elements:
+        {
+            selected: { checked: false },
+            url: { value: hd.url, defaultValue: hd.url },
+            key: { value: "" }
+        }
+    };
+    const form = { querySelectorAll: () => [{ elements: {} }, row] };
+    updateCandidate(row);
+    assert.equal(row.elements.url.disabled, true);
+    assert.throws(() => readImport(form), /Choose at least one/);
+
+    row.elements.selected.checked = true;
+    updateCandidate(row);
+    assert.equal(row.elements.url.disabled, false);
+    assert.equal(row.elements.key.required, false);
+    assert.deepEqual(readImport(form), { instances: [{ service: "sonarr", id: 0, url: hd.url }] });
+
+    row.elements.url.value = "https://replacement.local";
+    updateCandidate(row);
+    assert.equal(row.elements.key.required, true);
+    row.elements.key.value = "manual";
+    assert.deepEqual(readImport(form), { instances: [{ service: "sonarr", id: 0, url: "https://replacement.local", key: "manual" }] });
+
+    row.elements.url.value = hd.url;
+    row.dataset.hasKey = "false";
+    updateCandidate(row);
+    assert.equal(row.elements.key.required, true);
+});
+
+test("webhook status, manual URLs and explicit secret reveal are scoped to enabled instances", () =>
+{
+    const hooks =
+    {
+        seerr: { status: "created" },
+        "radarr/0": { status: "review", message: "Existing <webhook>" },
+        "sonarr/0": { status: "error", message: "Connection failed" },
+        "sonarr/7": { status: "ready" }
+    };
+    const security =
+    {
+        header: "Authorization", can_reveal: true, base_url: "https://nas.local/remediarr", automatic: false,
+        secret: "private-credential"
+    };
+    update({ ...base, hooks, security, instances: [hd, uhd, movie, { ...hd, id: 4, enabled: false }] });
+    const page = webhooks();
+    assert.doesNotMatch(page, /private-credential|sonarr\/4|localhost:8189|Existing <webhook>/);
+    assert.match(page, /Existing &lt;webhook&gt;/);
+    assert.match(page, /Check manually/);
+    assert.match(page, /Issue Comment/);
+    assert.match(page, /data-action="reveal-secret"/);
+    assert.doesNotMatch(field(page, "automatic"), /checked/);
+    assert.match(hookSummary(hooks), /1 created/);
+    assert.match(hookSummary(hooks), /2 to check/);
+    for (const path of ["jellyseerr", "sonarr/0", "sonarr/7", "radarr/0"])
+    {
+        assert.ok(page.includes(security.base_url + "/webhook/" + path));
+    }
+
+    showSecret({ header: "Authorization", value: "<temporary>" });
+    assert.match(modal.innerHTML, /&lt;temporary&gt;/);
+    assert.match(modal.innerHTML, /data-copy="header-value"/);
+    update({ ...base, security: { ...security, can_reveal: false } });
+    assert.doesNotMatch(webhooks(), /reveal-secret|private-credential/);
+    assert.match(webhooks(), /WEBHOOK_HEADER_VALUE/);
+});
+
+
+test("a callback draft blocks checks and setup until the URL has been saved", async context =>
+{
+    const security = { base_url: "https://existing", automatic: true };
+    update({ ...base, security, hooks: {} });
+    const calls = [];
+    const form =
+    {
+        isConnected: true,
+        dataset: {},
+        elements: { base_url: { value: " https://new " }, automatic: { checked: false } },
+        querySelector: () => ({})
+    };
+    const actions = ["check-hooks", "setup-hooks"].map(action => ({ dataset: { action } }));
+    context.mock.method(document, "querySelector", selector => selector === "#webhook-form" ? form : {});
+    context.mock.method(document, "querySelectorAll", () => actions);
+    context.mock.method(globalThis, "setTimeout", () => 0);
+    context.mock.method(globalThis, "fetch", async (path, options) =>
+    {
+        assert.ok(actions.every(button => button.disabled));
+        calls.push([path, options.method, JSON.parse(options.body)]);
+        return { ok: true, json: async () => ({ ok: true, hooks: {} }) };
+    });
+
+    editWebhooks(form);
+    assert.ok(actions.every(button => button.disabled));
+    assert.equal(await updateWebhooks("check"), false);
+    assert.equal(await updateWebhooks("setup"), false);
+    assert.deepEqual(calls, []);
+
+    assert.equal(await updateWebhooks("config"), true);
+    assert.ok(actions.every(button => !button.disabled));
+    assert.equal(await updateWebhooks("check"), true);
+    assert.deepEqual(calls,
+    [
+        ["api/webhooks/config", "POST", { base_url: "https://new", automatic: false }],
+        ["api/webhooks/check", "POST", {}]
+    ]);
+    assert.equal(await updateWebhooks("setup"), true);
+    assert.deepEqual(calls.at(-1), ["api/webhooks/setup", "POST", {}]);
 });
