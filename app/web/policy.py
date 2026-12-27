@@ -100,14 +100,17 @@ def _update_revision(row: dict, issue: dict, message: str, bucket: str | None) -
         handlers.COMMENT_ON_ACTION,
     ]
     # Reconnecting a numbered service to another server invalidates old approvals.
-    if row.get("_instance") is not None:
-        service = "radarr" if row["media"] == "movie" else "sonarr"
-        library = handlers.configured_instances(service).get(row["_instance"])
-        action.extend([
-            row["_instance"],
-            library.base if library else None,
-            getattr(library, "quality", None),
-        ])
+    service = "radarr" if row["media"] == "movie" else "sonarr"
+    libraries = handlers.configured_instances(service)
+    for instance in row["_instances"]:
+        library = libraries.get(instance)
+        action.extend(
+            [
+                instance,
+                library.base if library else None,
+                getattr(library, "quality", None),
+            ]
+        )
     row["_revision"] = hashlib.sha256(json.dumps(action).encode()).hexdigest()
 
 
@@ -150,6 +153,8 @@ def _action_description(row: dict, bucket: str | None) -> str:
 
     if row["media"] == "tv" and row["episode"] == 0:
         description = "This report may replace every file in a season."
+    elif len(row["_instances"]) == 2:
+        description = "Remediarr may delete both files before finding replacements."
     else:
         description = "Remediarr may delete the current file before finding a replacement."
 
@@ -157,6 +162,14 @@ def _action_description(row: dict, bucket: str | None) -> str:
         description += " Matching downloads may also be cancelled and blocklisted."
 
     return description
+
+
+def _library_label(service: str, instance: int, library) -> str:
+    label = f"{service.title()} #{instance}"
+    if getattr(library, "name", ""):
+        quality = "4K" if library.quality == "4k" else "Standard / HD"
+        label += f" ({redact(library.name, 100)}, {quality})"
+    return label
 
 
 def inspect_report(row: dict, issue: dict) -> None:
@@ -189,7 +202,13 @@ def inspect_report(row: dict, issue: dict) -> None:
         catalogue = "TMDB"
         target = media.get("tmdbId")
 
-    row["_instance"], clarify = handlers._resolve_instance_for_action(media, message)
+    reply = row["issue"] in handlers._PENDING_INSTANCE_CLARIFICATION or row.get("_pending", {}).get(
+        "reply", False
+    )
+    selected, clarify = handlers.resolve_instances(media, message, reply=reply)
+    row["_reply"] = reply
+    row["_instances"] = selected
+    row["_instance"] = selected[0] if len(selected) == 1 else None
     _update_revision(row, issue, message, bucket)
     reason = _check_issue(row, issue, target)
     if reason:
@@ -197,22 +216,26 @@ def inspect_report(row: dict, issue: dict) -> None:
         return
 
     service = "radarr" if kind == "movie" else "sonarr"
-    instance = row["_instance"]
+    libraries = handlers.configured_instances(service)
     if clarify:
-        description = "Specify HD or 4K in Seerr to identify the affected copy."
-    elif instance is None:
-        set_status(row, "ignored", "Seerr did not identify a single valid library.")
+        description = "Ask in Seerr which version is affected. The viewer can reply HD, 4K or Both."
+    elif not selected:
+        set_status(row, "ignored", "Check the reported quality and connected libraries. No files changed.")
         return
-    elif instance != 0 and bucket == "subtitle" and not cfg.SEARCH_ONLY and handlers._is_bazarr_enabled():
+    elif (
+        any(index != 0 for index in selected)
+        and bucket == "subtitle"
+        and not cfg.SEARCH_ONLY
+        and handlers._is_bazarr_enabled()
+    ):
         set_status(row, "ignored", "Bazarr is only connected to the primary library.")
         return
-    elif instance not in handlers.configured_instances(service):
-        description = f"{service.title()} #{instance} is not connected. The issue will stay open."
+    elif selected[0] not in libraries:
+        description = f"{service.title()} #{selected[0]} is not connected. The issue will stay open."
     else:
-        library = handlers.configured_instances(service)[instance]
-        label = f"{service.title()} #{instance}"
-        if getattr(library, "name", ""):
-            quality = "4K" if library.quality == "4k" else "Standard / HD"
-            label += f" ({redact(library.name, 100)}, {quality})"
-        description = f"{label}. {_action_description(row, bucket)}"
+        labels = [_library_label(service, index, libraries[index]) for index in selected]
+        target_name = " and ".join(labels)
+        if len(selected) == 2:
+            target_name = f"Both HD and 4K copies on {target_name}"
+        description = f"{target_name}. {_action_description(row, bucket)}"
     set_status(row, "review", f"{catalogue} #{target}. {description}")

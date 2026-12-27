@@ -100,7 +100,7 @@ def _external_id(media: dict, instance: int, comment: str, quality: str | None) 
 
     # A single server may have both fields populated or no Seerr ID at all.
     selected = handlers._quality_hint_from_text(comment) or quality
-    if selected:
+    if selected in ("standard", "4k"):
         return ultra_id if selected == "4k" else regular_id
     if regular_id and ultra_id and regular_id != ultra_id:
         return None

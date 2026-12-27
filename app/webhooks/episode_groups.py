@@ -2,9 +2,11 @@
 
 import re
 from collections.abc import Iterable
+from typing import TypeVar
 
 EpisodeKey = tuple[int, int, int]  # Series ID, season number, episode number
 Pending = dict[EpisodeKey, dict]
+ImportKey = TypeVar("ImportKey", int, EpisodeKey)
 
 _EPISODE_LIST = re.compile(r"\bep(?:isodes?|s)?\s+([\d,\s–-]+(?:and\s+[\d,\s–-]+)*)", re.I)
 _EPISODE_RANGE = re.compile(r"(\d+)\s*[-–]\s*(\d+)")
@@ -13,6 +15,8 @@ _SEASON_EPISODE = re.compile(r"\bS(\d{1,3})E(\d{1,3})\b", re.I)
 
 def parse_episodes(text: str, season: int) -> list[int]:
     """Read episode lists, short ranges and SxxExx references for one season."""
+    # "Episodes 1 and 3, 4K" must never add episode 4 to the request.
+    text = re.sub(r"\b(?:4\s*k|(?:480|720|1080|2160)p)\b", "quality", text, flags=re.I)
     numbers = set()
     for block in _EPISODE_LIST.findall(text):
         for lower, upper in _EPISODE_RANGE.findall(block):
@@ -79,7 +83,7 @@ def select_targets(
     return targets
 
 
-def withdraw(pending: Pending, keys: Iterable[EpisodeKey], issue_id: int) -> None:
+def withdraw(pending: dict[ImportKey, dict], keys: Iterable[ImportKey], issue_id: int) -> None:
     """Remove one failed request without affecting other reports on the same files."""
     for key in keys:
         entry = pending.get(key)
@@ -88,11 +92,3 @@ def withdraw(pending: Pending, keys: Iterable[EpisodeKey], issue_id: int) -> Non
         entry["issue_ids"].discard(issue_id)
         if not entry["issue_ids"]:
             del pending[key]
-
-
-def completed(pending: Pending, imported: set[int]) -> list[int]:
-    """Return issues with no outstanding episodes."""
-    remaining = set()
-    for entry in pending.values():
-        remaining.update(entry["issue_ids"])
-    return sorted(imported - remaining)

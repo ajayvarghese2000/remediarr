@@ -105,7 +105,7 @@ Use these instructions for headless installations and existing webhooks. Send HT
 | Radarr | `/webhook/radarr/{id}` | On Import, On Upgrade |
 | Sonarr | `/webhook/sonarr/{id}` | On Import, On Upgrade, On Import Complete if available |
 
-1. Open **Settings → Notifications → Webhooks** in Seerr and keep the default JSON payload. **Issue Comment** (`ISSUE_COMMENT`) lets Remediarr process an HD or 4K reply when clarification is pending. Unrelated comments do not start a remediation.
+1. Open **Settings → Notifications → Webhooks** in Seerr and keep the default JSON payload. **Issue Comment** (`ISSUE_COMMENT`) lets Remediarr read replies to a pending question about HD, 4K or both versions. Unrelated comments do not start a remediation.
 2. For `CONFIRM_REPLACEMENT_IMPORT=true`, use **Settings → Connect → Add → Webhook** on every relevant Radarr and Sonarr instance. Check the URL carefully. The ID tells Remediarr which library imported the file.
 3. Supply the same header name and value on all senders. For a generated credential, select **Reveal header value** in **Webhooks**. For a configured credential, use `WEBHOOK_HEADER_NAME` and `WEBHOOK_HEADER_VALUE` from your deployment. For `Authorization`, enter the entire value in Seerr's **Authorization** field and add an `Authorization` header under **Advanced → Headers** in each media manager. Include any prefix on both sides.
 4. Send a test notification from each service. Tests check routing and authentication without starting a search. Verify the actual server mapping separately using a report with manual approval enabled.
@@ -123,15 +123,31 @@ For manual entries use **Add Radarr** or **Add Sonarr**. Give each server a name
 | Sonarr HD | 0 | `/webhook/sonarr/0` |
 | Sonarr 4K | 3 | `/webhook/sonarr/3` |
 | Radarr HD | 0 | `/webhook/radarr/0` |
+| Radarr 4K | 1 | `/webhook/radarr/1` |
 
 The older `/webhook/radarr` and `/webhook/sonarr` paths work for real imports only when exactly one instance of that service is configured and enabled. With multiple instances they return HTTP 409. Change existing senders to numbered paths **before** enabling a second instance. An unknown or disabled ID returns HTTP 404 for an import.
 
 ### Routing an issue
 
-- If Seerr identifies one library, Remediarr uses that mapping. When the report lacks server IDs, the only safe fallback is a single configured library of the relevant type. Invalid IDs, missing mappings or a quality that conflicts with the chosen library leave the issue open.
-- If Seerr lists both standard and 4K copies on different servers, include one quality in the report, for example “Movie X has no audio in 4K.” If the choice is unclear, Remediarr leaves the files alone. With action comments enabled, processing the report can ask the viewer to reply with just `HD` or `4K`. With manual approval on, approve the request for clarification first, then review the proposed action after the reply. Remediarr checks the reply against the current open issue and pending request.
-- `QUALITY_STANDARD_KEYWORDS` and `QUALITY_4K_KEYWORDS` replace the default phrases. Keep `hd` and `4k` in the respective lists if you want those replies to work. `non-4k` identifies the standard copy.
-- Each import is matched to the originating service and server ID. Two libraries can use the same local movie or episode IDs. A grouped TV report waits for every tracked episode. Finish pending imports before remapping or disabling a library. See [storage and recovery](web-ui.md#storage-and-recovery) for missed events and restarts.
+If Seerr lists separate HD and 4K servers for a title, viewers can name the affected version in their report or answer a question in the Seerr issue. The following examples use the default phrases.
+
+| What the viewer writes | What Remediarr selects |
+| --- | --- |
+| “The HD one has no audio” | Standard / HD |
+| “It's the 4K one that's broken” | 4K |
+| “Both versions are broken” | HD and 4K |
+| “Both” in reply to a quality question | HD and 4K |
+| “4K works but HD is broken” | No action until the viewer clarifies |
+
+Remediarr asks for a one-word reply and lists **HD**, **4K** and **Both**. If it cannot understand the next human reply, it repeats the choices and leaves the files alone. The same webhook delivery cannot trigger a second reminder. Viewers can still use sentences.
+
+For automatic questions, enable **Rules → Post comments** (`SEERR_COMMENT_ON_ACTION=true`) in Remediarr and **Issue Comment** on the [Seerr webhook](#webhooks). With manual approval on, approve the request for clarification first, then review the proposed action after the reply. Remediarr checks the reply against the current open issue and pending question. Unrelated comments do not start another search.
+
+**Both** requires two distinct server IDs from Seerr and two enabled mappings. It can remove files in both libraries when replacement is enabled. With **Wait for an import** on, each server must confirm its own replacements before the issue can close. If the HD copy arrives first, another HD notification cannot stand in for the 4K import, even if the local movie or episode IDs match. Grouped TV reports wait for every tracked episode on each selected server.
+
+If Seerr identifies only one library, Remediarr uses its mapping. Without server IDs, a single configured library is the only fallback for a single version. Invalid IDs, missing mappings or conflicting quality settings leave the issue open. Finish pending imports before remapping or disabling a library. See [storage and recovery](web-ui.md#storage-and-recovery) for missed events and restarts.
+
+`QUALITY_STANDARD_KEYWORDS` and `QUALITY_4K_KEYWORDS` replace the default phrases. Keep `hd` and `4k` in the respective lists if you want those replies to work. `non-4k` identifies the standard copy.
 
 ### Environment configuration
 
@@ -156,7 +172,7 @@ The URL and key determine the connection. The `4k` in a hostname is just a name.
 | `SEARCH_ONLY` | Keep existing files and skip blocklisting and queue cleanup. Quality profiles can prevent an upgrade. |
 | `BLOCKLIST_ON_REPLACE` | Try to block the original release using download history. Another upload of the same content may still match. |
 | `CLEANUP_QUEUE` | Cancel and blocklist unambiguous matching downloads during replacement. Shared downloads are skipped. |
-| `CONFIRM_REPLACEMENT_IMPORT` | Wait for the relevant import webhook before closing a replacement issue. Search-only and successful Bazarr actions finish at request time. |
+| `CONFIRM_REPLACEMENT_IMPORT` | Wait for every selected library to confirm its replacements before closing an issue. Search-only and successful Bazarr actions finish at request time. |
 | `SEERR_CLOSE_ISSUES`, `SEERR_COMMENT_ON_ACTION` | Control automatic closure and comments independently. Both default to `true`. |
 | `REMEDIARR_ISSUE_COOLDOWN_SEC` | Limit repeated actions on the same issue. Defaults to 90 seconds. |
 
@@ -178,6 +194,8 @@ TV_WRONG_KEYWORDS="wrong episode,incorrect show"
 | --- | --- |
 | Too many sign-in attempts | After five failed password checks, wait one minute before trying again. |
 | Forgotten password | Stop the service and use [password reset](web-ui.md#change-or-reset-your-password) with the existing data directory. |
+| Old settings appear after a reset | Check `WEB_UI_DIR`, `.env` and environment variables against the [Windows reset guide](web-ui.md#start-over-on-windows). |
+| A clarification reply has no effect | Check the **Issue Comment** webhook, approval queue and [routing examples](#routing-an-issue). |
 | HTTPS connection fails | Verify the hostname, certificate chain and [private CA file](#https-connections) from the Remediarr host. |
 | No reports appear | Test the webhook from Seerr. Inside a container, `localhost` refers to that container. Only new notifications enter the dashboard. |
 | Webhook returns 401 | Compare the full header value, including any `Bearer ` prefix. Check whether Seerr signing is enabled. |

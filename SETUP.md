@@ -12,8 +12,8 @@ The account is required. You can skip the callback and service steps, finish the
 
 **Remediarr URL** is the base address **Seerr, Radarr and Sonarr use to reach Remediarr**. Leave off `/ui/` and `/webhook/...`. Use `http://127.0.0.1:8189` only if every sender runs on the same host outside a separate container network. For other setups, see [LAN access](docs/web-ui.md#allow-connections-from-other-machines) or [Docker Compose](docs/operations.md#docker-compose).
 
-- **New installation** — Confirm the address, leave **Set up missing webhooks automatically** enabled and select **Save and continue**. Remediarr will check each service as you connect it.
-- **Existing installation** — Choose **Skip for now** to keep your current authentication unchanged. When you're ready, open **Webhooks** and follow the [upgrade steps](docs/web-ui.md#existing-deployments).
+- For a **new installation**, confirm the address, leave **Set up missing webhooks automatically** enabled and select **Save and continue**. Remediarr will check each service as you connect it.
+- For an **existing installation**, choose **Skip for now** to keep your current authentication unchanged. When you're ready, open **Webhooks** and follow the [upgrade steps](docs/web-ui.md#existing-deployments).
 
 > [!IMPORTANT]
 > Saving the address enables header authentication even if automatic setup is off. Any existing sender must supply the header. Remediarr leaves existing webhook configurations alone.
@@ -38,13 +38,15 @@ The account is required. You can skip the callback and service steps, finish the
 3. Report a **Video** issue on a test movie or a specific episode in Seerr. Try “The HD copy freezes after the opening credits.”
 4. Open **Review queue** and verify the title, server ID and action. Choose **Dismiss** to finish without starting a search. Dismissal leaves the issue open, so close the test issue in Seerr when finished.
 
+To test [HD and 4K routing](docs/operations.md#routing-an-issue), report a title that exists in two libraries and write “Both versions freeze after the opening credits.” Verify that the review names both servers, then dismiss the report.
+
 ## 5. Choose how to handle real reports
 
 **Search only** preserves existing files. Approving a report in this mode still sends a real search request. Your media manager's quality profile determines whether a new release qualifies.
 
 **Replacement** can remove the existing file before a new copy is found. Leave manual approval enabled until you have checked the [processing rules](docs/web-ui.md#processing-rules) and confirmed the correct library is selected.
 
-To track replacements through to import, enable **Wait for an import** in **Rules** and check **Webhooks** for each server. Use **Activity** to follow progress.
+To track replacements through to import, enable **Wait for an import** in **Rules** and check **Webhooks** for each server. Use **Activity** to follow progress. When both versions need replacing, Remediarr waits for both imports before closing the issue.
 
 ## If a report is missing
 

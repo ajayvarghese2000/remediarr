@@ -294,7 +294,7 @@ export function webhooks()
                 ${hookRow("seerr", "Seerr", base)}
                 <details class="manual">
                     <summary>Manual setup in Seerr</summary>
-                    <p>Go to Settings → Notifications → Webhooks. Choose POST and keep the default JSON payload. Use the Authorization field or add the matching custom header. Enable Issue Reported and Issue Reopened. Enable Issue Comment so Remediarr can read replies to HD or 4K questions.</p>
+                    <p>Go to Settings → Notifications → Webhooks. Choose POST and keep the default JSON payload. Use the Authorization field or add the matching custom header. Enable Issue Reported and Issue Reopened. Enable Issue Comment to accept HD, 4K or Both and repeat the question for unclear replies.</p>
                 </details>
                 <div><h2>Import confirmation</h2><p>${hint}</p></div>
                 ${imports.join("") || '<small>Connect an enabled Radarr or Sonarr instance to see its URL.</small>'}

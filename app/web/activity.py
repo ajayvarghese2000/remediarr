@@ -162,9 +162,23 @@ def _expire() -> int:
     return len(expired)
 
 
+def _waiting_status(row: dict) -> None:
+    selected = recovery.selected_instances(row)
+    waiting = recovery.waiting_instances(row)
+    detail = "Waiting for an import confirmation."
+    if len(selected) == 2:
+        detail = "Waiting for both HD and 4K imports."
+        if len(waiting) == 1:
+            if waiting[0] == selected[0]:
+                detail = "4K imported. Waiting for HD."
+            else:
+                detail = "HD imported. Waiting for 4K."
+    set_status(row, "waiting", detail)
+
+
 async def _dispatch(row: dict, issue: dict) -> dict:
     service = "radarr" if row["media"] == "movie" else "sonarr"
-    if row["_instance"] is not None and row["_instance"] not in handlers.configured_instances(service):
+    if not set(row["_instances"]).issubset(handlers.configured_instances(service)):
         set_status(row, "ignored", row["detail"])
         _save()
         return {"ok": True, "detail": "ignored: service not configured"}
@@ -197,11 +211,13 @@ async def _dispatch(row: dict, issue: dict) -> dict:
     if result.get("detail", "").startswith("ignored"):
         # Keep service errors and file paths in the server log.
         if row["issue"] in handlers._PENDING_INSTANCE_CLARIFICATION:
-            set_status(row, "ignored", "Waiting for an HD or 4K reply in Seerr.")
+            set_status(row, "ignored", "Waiting for a reply in Seerr. Choose HD, 4K or Both.")
+        elif len(row["_instances"]) == 2:
+            set_status(row, "ignored", "Could not verify both versions. Check the report and both libraries.")
         else:
             set_status(row, "ignored", "No action taken. Check the matching rules and service logs.")
     elif recovery.capture(row, issue):
-        set_status(row, "waiting", "Waiting for an import confirmation.")
+        _waiting_status(row)
     else:
         set_status(row, "handled", "Remediarr processed this report without waiting for an import.")
     _save()
@@ -234,7 +250,9 @@ async def receive(payload: dict, review: bool) -> dict:
         issue = await _read_issue(number)
         if payload.get("notification_type") == "ISSUE_COMMENT":
             reply = (payload.get("comment") or {}).get("comment_message", "")
-            if not handlers.matches_clarification(number, issue, reply):
+            if not await handlers.check_quality_reply(number, issue, reply):
+                # Persist the latest question before accepting a webhook retry.
+                _save()
                 return {"ok": True, "detail": "ignored: no matching quality reply"}
         inspect_report(row, issue)
     except (Exception, asyncio.CancelledError):
@@ -327,7 +345,8 @@ async def imported(service: str, payload: dict, instance: int = 0) -> dict:
         if (
             checked["status"] != "review"
             or checked["_source"] != row["_source"]
-            or checked["_instance"] != instance
+            or checked["_instances"] != recovery.selected_instances(row)
+            or instance not in recovery.waiting_instances(row)
             or not recovery.route_matches(row)
         ):
             recovery.discard(row)
@@ -335,7 +354,14 @@ async def imported(service: str, payload: dict, instance: int = 0) -> dict:
             _save()
     result = await handler(payload, instance=instance)
     for row in relevant:
-        if row["status"] == "waiting" and not recovery.capture(row, None):
+        if row["status"] != "waiting":
+            continue
+        both = len(recovery.selected_instances(row)) == 2
+        if recovery.capture(row, None):
+            _waiting_status(row)
+        elif both:
+            set_status(row, "imported", f"{service.title()} confirmed both HD and 4K imports.")
+        else:
             set_status(row, "imported", f"{service.title()} confirmed the replacement import.")
     if relevant:
         _save()

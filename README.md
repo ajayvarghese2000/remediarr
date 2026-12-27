@@ -39,7 +39,9 @@ For automatic processing without the dashboard, follow the [headless setup guide
 1. In the wizard or **Webhooks**, confirm the **Remediarr URL** that Seerr can reach. Leave **Set up missing webhooks automatically** on to create missing connections. Saving enables webhook authentication. If you already have webhooks, [check the upgrade steps](docs/web-ui.md#existing-deployments) first.
 2. Test and save **Seerr**. Remediarr lists the Radarr and Sonarr servers it finds. Select the ones you want and choose **Test and import selected**, or [add them manually](SETUP.md#3-connect-the-services). You can connect separate HD and 4K servers.
 3. In **Rules**, enable **Require manual approval**, **Search only** and **Use Seerr issue type** while testing. In **Webhooks**, choose **Check status**. [Review any existing webhooks](docs/operations.md#webhooks) in the sending service.
-4. Report a **Video** problem in Seerr. If you have two copies, specify the affected one, for example “Movie X freezes at 02:15 on 4K.” Check the target server in **Review queue**. **Dismiss** leaves the issue open in Seerr without changing any files.
+4. Report a **Video** problem in Seerr. If you have two copies, specify the affected one, for example “Movie X freezes at 02:15 on 4K.” Check the selected libraries in **Review queue**. **Dismiss** leaves the issue open in Seerr without changing any files.
+
+If a report leaves the version unclear, Remediarr can [ask in Seerr](docs/operations.md#routing-an-issue). Viewers can reply “It's the 4K one that's broken” or “Both versions have no sound.” Choosing **Both** targets the HD and 4K libraries separately.
 
 | Test a connection | Review a report |
 | :---: | :---: |
@@ -57,7 +59,7 @@ For automatic processing without the dashboard, follow the [headless setup guide
 | Review requests before changing files | Enable **Require manual approval**. Fresh, unconfigured web installs start this way. |
 | Identify a fake or poor-quality release | Use the **Video** issue type, or switch to keyword matching and add `fake` and `bad quality` to Video. |
 | Avoid downloading the same release again | Enable **Blocklist bad releases** in replacement mode. Remediarr needs a matching entry in download history. |
-| Keep the issue open until a replacement arrives | Enable **Wait for an import** and configure [import webhooks](docs/operations.md#webhooks) on each media manager. A group of episodes waits for every tracked import. |
+| Keep the issue open until a replacement arrives | Enable **Wait for an import** and configure [import webhooks](docs/operations.md#webhooks) on each media manager. For **Both**, the issue stays open until both libraries confirm every tracked import. |
 | Try a subtitle fix first | Connect **Bazarr** for the primary libraries (ID 0). If Bazarr fails there, Remediarr can fall back to replacing the video. |
 
 ## Track the result
@@ -71,7 +73,7 @@ For automatic processing without the dashboard, follow the [headless setup guide
 | Guide | Covers |
 | --- | --- |
 | [First installation](SETUP.md) | Finding API keys, connecting services and testing without deleting media |
-| [Web UI](docs/web-ui.md) | Local startup, admin access, rules, saved settings and recovery |
+| [Web UI](docs/web-ui.md) | Local startup, admin access, rules, saved settings and [starting over](docs/web-ui.md#start-over-on-windows) |
 | [Server setup](docs/operations.md) | Docker Compose, headless operation, webhook authentication, multiple libraries and notifications |
 | [Environment settings](.env.example) | Deployment defaults, keyword lists and message templates |
 | [Troubleshooting](docs/operations.md#troubleshooting) | Missing reports, failed connections and issues that stay open |

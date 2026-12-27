@@ -16,10 +16,30 @@ def _service(row: dict) -> str:
     return "radarr" if row["media"] == "movie" else "sonarr"
 
 
-def _store(row: dict) -> dict:
+def selected_instances(row: dict) -> list[int]:
+    """Keep the original HD and 4K selection after either import completes."""
     pending = row.get("_pending")
-    instance = pending.get("instance", 0) if pending else row["_instance"]
-    return hooks.pending_imports(_service(row), instance)
+    if pending:
+        return pending.get("instances", [pending.get("instance", 0)])
+    if row.get("_instances"):
+        return list(row["_instances"])
+    return [row["_instance"]] if row.get("_instance") is not None else []
+
+
+def _group_keys(row: dict) -> dict[int, set[tuple[int, ...]]]:
+    """Group pending keys by library. Older single-library records have no ID prefix."""
+    pending = row["_pending"]
+    if "instances" not in pending:
+        return {pending.get("instance", 0): {tuple(key) for key in pending["keys"]}}
+    groups = {}
+    for instance, *key in pending["keys"]:
+        groups.setdefault(instance, set()).add(tuple(key))
+    return groups
+
+
+def waiting_instances(row: dict) -> list[int]:
+    """Return only libraries still awaiting one or more files."""
+    return list(_group_keys(row)) if row.get("_pending") else []
 
 
 def _route(row: dict, instance: int, *, legacy: bool = False) -> str | None:
@@ -40,42 +60,70 @@ def _route(row: dict, instance: int, *, legacy: bool = False) -> str | None:
     return hashlib.sha256(json.dumps(route).encode()).hexdigest()
 
 
+def _selection_route(row: dict, instances: list[int]) -> str | None:
+    # A server remap must also invalidate a copy that imported before a restart.
+    libraries = hooks.configured_instances(_service(row))
+    routes = [cfg.SEERR_URL, _service(row)]
+    for instance in instances:
+        library = libraries.get(instance)
+        if not library:
+            return None
+        routes.append((instance, library.base, getattr(library, "quality", None)))
+    if 0 in instances:
+        routes.append(cfg.RADARR_URL if row["media"] == "movie" else cfg.SONARR_URL)
+    return hashlib.sha256(json.dumps(routes).encode()).hexdigest()
+
+
 def route_matches(row: dict) -> bool:
     pending = row.get("_pending") or {}
     if not pending.get("route"):
         return False
+    if "instances" in pending:
+        instances = pending["instances"]
+        if not isinstance(instances, list) or not instances or any(type(i) is not int for i in instances):
+            return False
+        if len(set(instances)) != len(instances):
+            return False
+        return pending["route"] == _selection_route(row, instances)
     return pending["route"] == _route(row, pending.get("instance", 0), legacy="instance" not in pending)
 
 
-def capture(row: dict, issue: dict) -> bool:
-    """Save the remaining import keys after each partial import."""
-    if not row.get("_pending") and row.get("_instance") is None:
-        return False
+def capture(row: dict, issue: dict | None) -> bool:
+    """Save remaining imports without resetting the search time or original selection."""
+    instances = selected_instances(row)
     keys = []
     title = ""
-    for key, entry in _store(row).items():
-        if row["issue"] not in entry["issue_ids"]:
-            continue
-        if not keys:
-            title = entry["title"]
-        keys.append([key] if isinstance(key, int) else list(key))
+    for instance in instances:
+        store = hooks.pending_imports(_service(row), instance)
+        for key, entry in store.items():
+            if row["issue"] not in entry["issue_ids"]:
+                continue
+            if not keys:
+                title = entry["title"]
+            parts = [key] if isinstance(key, int) else list(key)
+            keys.append([instance, *parts])
 
     if not keys:
         row.pop("_pending", None)
         return False
 
-    # Keep the original search time when part of a season has arrived.
     if "_pending" not in row:
+        # A failed launch on one library must not let the other close the issue.
+        if issue is None or {key[0] for key in keys} != set(instances):
+            discard(row)
+            return False
         media_id = "tmdbId" if row["media"] == "movie" else "tvdbId"
         row["_pending"] = {
             "target": int(issue["media"][media_id]),
-            "instance": row["_instance"],
-            "route": _route(row, row["_instance"]),
+            "instances": instances,
+            "reply": bool(row.get("_reply")),
+            "route": _selection_route(row, instances),
             "since": time.time(),
             "title": redact(title, TITLE_LENGTH),
         }
 
-    row["_pending"]["keys"] = keys
+    pending = row["_pending"]
+    pending["keys"] = keys if "instances" in pending else [key[1:] for key in keys]
     return True
 
 
@@ -85,12 +133,13 @@ def expired(row: dict) -> bool:
 
 
 def discard(row: dict) -> None:
-    """Remove this issue from each shared import."""
-    store = _store(row)
-    for key, entry in list(store.items()):
-        entry["issue_ids"].discard(row["issue"])
-        if not entry["issue_ids"]:
-            del store[key]
+    """Remove this issue from all of its libraries and preserve shared reports."""
+    for instance in selected_instances(row):
+        store = hooks.pending_imports(_service(row), instance)
+        for key, entry in list(store.items()):
+            entry["issue_ids"].discard(row["issue"])
+            if not entry["issue_ids"]:
+                del store[key]
     row.pop("_pending", None)
 
 
@@ -100,13 +149,24 @@ def rearm(row: dict) -> bool:
         return False
     keys = pending.get("keys")
     width = 1 if row["media"] == "movie" else 3
-    if not keys or any(len(key) != width or not all(type(i) is int for i in key) for key in keys):
+    if "instances" in pending:
+        width += 1
+    if not keys or any(
+        not isinstance(key, list) or len(key) != width or not all(type(i) is int for i in key)
+        for key in keys
+    ):
         return False
-    store = _store(row)
-    for parts in keys:
-        key = parts[0] if width == 1 else tuple(parts)
-        record = store.setdefault(key, {"issue_ids": set(), "title": pending["title"]})
-        record["issue_ids"].add(row["issue"])
+
+    # Validate every key before restoring any shared in-memory entries.
+    groups = _group_keys(row)
+    if not groups.keys() <= set(selected_instances(row)):
+        return False
+    for instance, group in groups.items():
+        store = hooks.pending_imports(_service(row), instance)
+        for parts in group:
+            key = parts[0] if len(parts) == 1 else parts
+            record = store.setdefault(key, {"issue_ids": set(), "title": pending["title"]})
+            record["issue_ids"].add(row["issue"])
     return True
 
 
@@ -120,15 +180,13 @@ def _fresh(event: dict, since: float) -> bool:
         return False
 
 
-async def _matches(row: dict) -> set[tuple[int, ...]]:
+async def _matches(row: dict, instance: int, wanted: set[tuple[int, ...]]) -> set[tuple[int, ...]]:
     """Match new import events to files still in the library."""
     pending = row["_pending"]
     if not route_matches(row):
         return set()
 
-    instance = pending.get("instance", 0)
     target = pending["target"]
-    wanted = {tuple(key) for key in pending["keys"]}
     if row["media"] == "movie":
         movie = await radarr.get_movie_by_tmdb(target, instance=instance)
         if not movie or movie.get("tmdbId") != target or not movie.get("hasFile"):
@@ -172,23 +230,23 @@ async def find(rows: list[dict]) -> tuple[list[tuple[str, int, dict]], int]:
     """Build import notifications for files confirmed across all linked reports."""
     limit = asyncio.Semaphore(4)
 
-    async def check(row: dict) -> set[tuple[int, ...]]:
+    async def check(row: dict, instance: int, wanted: set[tuple[int, ...]]) -> set[tuple[int, ...]]:
         async with asyncio.timeout(10), limit:
-            return await _matches(row)
+            return await _matches(row, instance, wanted)
 
-    results = await asyncio.gather(*(check(row) for row in rows), return_exceptions=True)
+    # Each library has independent history, even when both use the same local ID.
+    jobs = [(row, instance, group) for row in rows for instance, group in _group_keys(row).items()]
+    results = await asyncio.gather(*(check(*job) for job in jobs), return_exceptions=True)
     found = set()
     blocked = set()
     errors = 0
 
-    for row, matches in zip(rows, results):
+    for (_, instance, wanted), matches in zip(jobs, results):
         if isinstance(matches, BaseException):
             errors += 1
             matches = set()
 
         # A single notification closes every report linked to the file.
-        wanted = {tuple(key) for key in row["_pending"]["keys"]}
-        instance = row["_pending"].get("instance", 0)
         found.update((instance, key) for key in matches)
         blocked.update((instance, key) for key in wanted - matches)
 

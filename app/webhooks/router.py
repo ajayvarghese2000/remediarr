@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 
@@ -16,6 +17,10 @@ from app.webhooks.handlers import (
 from app.webhooks.seerr_payload import normalize_payload
 
 router = APIRouter()
+
+# The dashboard has its own runtime lock. In headless mode, keep callbacks
+# from consuming the first registration while the second search is starting.
+_headless = asyncio.Lock()
 
 
 async def _payload(req: Request) -> dict | None:
@@ -109,7 +114,8 @@ async def jellyseerr_webhook(
         return {"ok": True, "detail": "ignored: not an open issue notification"}
     if cfg.WEB_UI_ENABLED:
         return await _record("seerr", payload)
-    return await handle_jellyseerr(payload)
+    async with _headless:
+        return await handle_jellyseerr(payload)
 
 
 async def _import_webhook(req: Request, service: str, instance: int | None = None) -> dict:
@@ -121,7 +127,8 @@ async def _import_webhook(req: Request, service: str, instance: int | None = Non
     if cfg.WEB_UI_ENABLED:
         return await _record(service, payload, instance)
     handler = handle_sonarr_import if service == "sonarr" else handle_radarr_import
-    return await handler(payload, instance=_callback_instance(service, instance))
+    async with _headless:
+        return await handler(payload, instance=_callback_instance(service, instance))
 
 
 @router.post("/webhook/sonarr")

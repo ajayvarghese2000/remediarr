@@ -60,9 +60,9 @@ In **Webhooks**, set **Remediarr URL** to an address your senders can reach, suc
 2. In **Rules**, leave **Require manual approval** on while testing. New, unconfigured installations use Seerr issue types by default. Existing installations keep their configured behaviour. In keyword mode, add phrases such as `fake` and `bad quality` to Video.
 3. Choose **Search only** to keep existing media. Radarr and Sonarr can refuse a replacement if the current file satisfies the quality profile. Standard replacement can delete the existing file before a new copy is available. Blocklisting depends on matching download history.
 4. Open **Webhooks** and check the callback address. Use **Check status** for a read-only check or **Set up missing** to test and create new connections. Follow the [manual instructions](operations.md#webhooks) for disabled, customised or conflicting webhooks. Enable **Wait for an import** in **Rules** to include each enabled media manager.
-5. Report a video issue in Seerr. For TV, choose a specific episode or season. If you have two versions of the title, include `HD` or `4K`. Open **Review queue**, verify the server and action and select **Approve** or **Dismiss**. Dismissal leaves the Seerr issue open. A change to the report, rules or target library may require another review.
+5. Report a video issue in Seerr. For TV, choose a specific episode or season. For separate HD and 4K libraries, try “It’s the 4K one that’s broken” or “Both versions are broken.” See [how to answer in Seerr](operations.md#routing-an-issue) if the initial report leaves the version unclear. Open **Review queue**, verify the selected servers and action and select **Approve** or **Dismiss**. Dismissal leaves the Seerr issue open. A change to the report, rules or target library may require another review.
 
-The dashboard begins recording when webhooks arrive. It does not import older Seerr tickets. **Handled** means the action ran. **Imported** requires a matching confirmation. Search-only and successful Bazarr subtitle actions do not wait for a video import. An unscoped whole-show report never triggers a series-wide deletion in UI mode.
+The dashboard begins recording when webhooks arrive. It does not import older Seerr tickets. **Handled** means the action ran. **Imported** requires a matching confirmation for every tracked replacement, including both libraries when the viewer selected **Both**. Search-only and successful Bazarr subtitle actions do not wait for a video import. An unscoped whole-show report never triggers a series-wide deletion in UI mode.
 
 ## Processing rules
 
@@ -103,7 +103,7 @@ API keys, the setup code, webhook header value, webhook shared secret, Gotify to
 
 ## Storage and recovery
 
-Stop Remediarr before backing up the private data directory. Restrict access to both the live files and the backup.
+By default, `python -m app.web` saves the files below in `data` under the directory where you ran the command. Set `WEB_UI_DIR` to change that location. Stop Remediarr before backing up the private data directory. Restrict access to both the live files and the backup.
 
 - `web-auth.db` holds the administrator username, password hash and hashed session identifiers in SQLite. Keep this file when moving the installation. Use the [password reset command](#change-or-reset-your-password) if you lose access.
 - `web-ui.json` contains saved services, instance mappings, rules and callback settings. It stores API keys and any generated webhook credential in plaintext. Restrict its filesystem permissions and backups. The dashboard never returns stored service API keys. To restore deployment defaults, stop Remediarr and move this file out of the data directory.
@@ -113,3 +113,39 @@ Stop Remediarr before backing up the private data directory. Restrict access to 
 **Activity → Check imports** checks for missed import webhooks. Startup also checks automatically. Reconciliation requires an exact post-request history match, a current file and a matching open Seerr issue. Old imports do not count. Checks use the originating instance, even when local movie or episode IDs overlap. Older records without an instance ID can resume only against a matching, single ID 0 library. Keep import webhooks configured. Expired or interrupted records require manual inspection. A disabled import source, partial history, or a library change can prevent automatic closure.
 
 This is a single-admin, single-process interface. Do not point multiple workers at one data directory. Keep that directory outside the static asset tree. Exclude it and local `.env` files from commits and support archives.
+
+## Start over on Windows
+
+For a forgotten password, use [password reset](#change-or-reset-your-password) to keep your account and settings. A full reset starts the setup wizard with an empty review queue and no pending searches. Finish outstanding work first.
+
+1. Stop Remediarr with **Ctrl+C**. Open PowerShell in the directory where you normally run `python -m app.web`.
+2. Check which data directory the launcher uses. This prints only the path.
+
+   ```powershell
+   python -c "import os; from pathlib import Path; from dotenv import load_dotenv; load_dotenv('.env'); print(Path(os.getenv('WEB_UI_DIR', 'data')).resolve())"
+   ```
+
+3. For the default layout, run the block below. It moves `.\data` and the optional `.env` into a timestamped folder under your Windows user profile. Keep this folder outside the repository. If you use a custom directory, replace `.\data` with its full path. Only move a directory dedicated to Remediarr. For a shared directory, move just the [Remediarr files](#storage-and-recovery). Keep backups private because they contain credentials.
+
+   ```powershell
+   & {
+       $ErrorActionPreference = 'Stop'
+       $backup = Join-Path $HOME ('Remediarr-backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+       New-Item -ItemType Directory -Path $backup
+       foreach ($item in '.\data', '.\.env') {
+           if (Test-Path -LiteralPath $item) {
+               Move-Item -LiteralPath $item -Destination $backup
+           }
+       }
+   }
+   ```
+
+4. Check for Remediarr variables set separately in PowerShell, Windows or a service manager. They still apply without `.env`, including `WEB_UI_DIR`, API keys, `WEBHOOK_HEADER_*` and `*_FILE` references. Clear unwanted overrides before restarting.
+
+   ```powershell
+   python -m app.web --host 127.0.0.1
+   ```
+
+5. Open [the local dashboard](http://127.0.0.1:8189/ui/) and create a new account. If your services run elsewhere, [restore LAN access](#allow-connections-from-other-machines) after setup. Remote webhooks in Seerr, Radarr and Sonarr survive the reset. If you generate a new header, use **Webhooks → Reveal header value** and update existing senders manually. Run **Check status** before enabling automatic processing.
+
+To undo the reset, stop Remediarr, move the new data aside and restore the backed-up files to their original locations. Restore any previous environment settings and matching webhook headers before restarting.

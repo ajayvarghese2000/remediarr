@@ -109,7 +109,7 @@ export function rules()
         </section>
         <section class="panel">
             <div class="panel-heading"><h2>Seerr updates</h2></div>
-            ${toggle("comment", "Post comments", "Explain the action taken on the Seerr issue.")}
+            ${toggle("comment", "Post comments", "Ask which version is affected, repeat the choices for unclear replies and explain actions in Seerr.")}
             ${toggle("close", "Close handled issues", "Ask Seerr to resolve reports after processing.")}
         </section>
         <section class="panel">

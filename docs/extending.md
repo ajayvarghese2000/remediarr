@@ -8,7 +8,8 @@ Keep feature code inside the application. The existing webhook handlers own sear
 | --- | --- |
 | Application startup and optional UI registration | `app/main.py`, `app/config.py` |
 | Incoming notifications, authentication and normalisation | `app/webhooks/router.py`, `app/webhooks/seerr_payload.py` |
-| Matching, replacement and episode groups | `app/webhooks/handlers.py`, `app/webhooks/episode_groups.py` |
+| Quality phrases in reports and replies | `app/webhooks/quality.py` |
+| Matching, replacement and episode groups | `app/webhooks/handlers.py`, `app/webhooks/copies.py`, `app/webhooks/episode_groups.py` |
 | Connection metadata, read-only probes and TLS | `app/web/services.py`, `app/services/http_client.py` |
 | Validation, saved settings and runtime updates | `app/web/settings.py` |
 | Authenticated integration endpoints | `app/web/integrations.py` |
@@ -66,7 +67,7 @@ Declare the environment field in `Settings`, its validated UI value in `Rules`, 
 
 Use the verified Seerr issue as the source for media identity. A review ID identifies a server-side snapshot. Never take a deletion target from an approval request. Store an intent before removing media. Mark a search accepted only when its command succeeds. Reconciliation can verify imports and retry missing-file searches through separate paths. Neither path may repeat a destructive action.
 
-Scope pending imports by service and instance before matching a local movie or episode. Keep the selected instance in the saved review and restart checks. A numbered callback for a different library must never complete an issue, even with identical local IDs. For grouped replacements, pending keys identify a specific series, season and episode. An issue finishes only after the final outstanding key is confirmed. Retain other reports sharing a key. If changing the pending representation, update persistence and restart tests in the same change.
+Scope pending imports by service and instance before matching a local movie or episode. Include all selected instances in the saved review and restart checks. For a report covering both libraries, test each import order, a duplicate first import and a restart between imports. A numbered callback for a different library must never complete an issue, even with identical local IDs. For grouped replacements, pending keys identify a specific series, season and episode. An issue finishes only after the final outstanding key is confirmed. Retain other reports sharing a key. If changing the pending representation, update persistence and restart tests in the same change.
 
 ## Run checks
 

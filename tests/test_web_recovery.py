@@ -326,11 +326,17 @@ def test_verified_quality_reply_after_restart_still_requires_approval(report, mo
 
     assert reply("HD") is None
     asyncio.run(activity.receive({"issue_id": 17}, review=False))
-    assert "HD or 4K" in activity.snapshot()[0]["detail"]
+    assert "HD, 4K or Both" in activity.snapshot()[0]["detail"]
     assert reply(hooks.jelly_comment.await_args.args[1]) is None
     assert reply("4K", issue=42) is None
-    assert reply("HD and 4K") is None
-    assert reply("thanks") is None
+    # Mentioning two qualities without selecting both prompts another question.
+    report["comments"].append({"message": "HD and 4K"})
+    asyncio.run(activity.receive(reply("HD and 4K"), review=False))
+    assert hooks.jelly_comment.await_count == 2
+    hooks.R.delete_moviefiles.assert_not_awaited()
+    # An unverified message cannot trigger another prompt.
+    asyncio.run(activity.receive(reply("thanks"), review=False))
+    assert hooks.jelly_comment.await_count == 2
     _restart()
 
     # A forged webhook cannot select UHD when the latest verified reply says HD.
