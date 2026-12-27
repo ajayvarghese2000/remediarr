@@ -1,247 +1,41 @@
-# Remediarr Setup Guide
+# Set up Remediarr
 
-This guide walks you through setting up Remediarr step-by-step.
+Choose the [Python setup](README.md#quick-start) for a desktop installation, [Docker Compose](docs/operations.md#docker-compose) for a server, or the [headless service](docs/operations.md#headless-setup) for automatic processing without the dashboard. The steps below use the dashboard.
 
-## Prerequisites
+## 1. Find the API keys
 
-Before setting up Remediarr, ensure you have:
+| Service | Where to look | When to connect it |
+| --- | --- | --- |
+| Seerr or Jellyseerr | Settings → General | All installations |
+| Radarr | Settings → General → Security | Movies |
+| Sonarr | Settings → General → Security | TV |
+| Bazarr | Settings → General | Optional subtitle searches |
 
-- **Jellyseerr** or **Seerr** running and configured (they share the same API, so either works)
-- **Sonarr** running with TV shows imported
-- **Radarr** running with movies imported  
-- **Docker** or **Python 3.11+** installed
-- API keys for all three services
+Treat API keys as passwords. The dashboard's admin token and your [webhook credential](docs/operations.md#webhooks) serve different purposes. Use separate values for each.
 
-## Step 1: Get API Keys
+## 2. Connect the services
 
-### Sonarr API Key
-1. Open Sonarr web interface
-2. Go to **Settings → General → Security**
-3. Copy the **API Key**
+Open **Connections** in Remediarr. Enter the base URL and API key for Seerr and each media manager. Select **Test connection**, then **Save**. A successful test alone leaves your saved settings unchanged.
 
-### Radarr API Key  
-1. Open Radarr web interface
-2. Go to **Settings → General → Security**
-3. Copy the **API Key**
+Use a URL that the Remediarr process can reach. If everything runs directly on the same computer, a typical Seerr address is `http://127.0.0.1:5055`. On a shared Compose network it might be `http://seerr:5055`. Inside a container, `localhost` points back to that container.
 
-### Jellyseerr / Seerr API Key
-1. Open your Jellyseerr or Seerr web interface
-2. Go to **Settings → General**
-3. Copy the **API Key** (generate one if needed)
+## 3. Run a test without removing media
 
-## Step 2: Configure Remediarr
+1. In **Rules**, enable **Require manual approval**, **Search only** and **Use Seerr issue type**. Check that **Video** is selected and choose **Save changes**.
+2. In **Webhooks**, copy the Seerr endpoint. Both Seerr and Jellyseerr use `/webhook/jellyseerr`.
+3. In Seerr, open **Settings → Notifications → Webhooks**. Use the copied URL, the **POST** method and the default payload. Select **Issue Reported** and leave comment notifications off. If you configured a webhook header, [set it on each sender](docs/operations.md#webhooks).
+4. Send a test notification and save the webhook. Test events check routing and authentication. They do not appear in the review queue.
+5. Report a **Video** issue on a test movie or a specific episode in Seerr. Try “The video freezes after the opening credits.”
+6. Open **Review queue** and verify the title and action. Choose **Dismiss** to end the test without starting a search. Dismissal leaves the issue open, so close the test issue in Seerr when finished.
 
-### Option A: Docker Compose (Recommended)
+## 4. Choose how to handle real reports
 
-Create `docker-compose.yml`:
+**Search only** preserves existing files. Approving a report in this mode still sends a real search request. Your media manager's quality profile determines whether a new release qualifies.
 
-```yaml
-version: '3.8'
-services:
-  remediarr:
-    image: ghcr.io/sbcrumb/remediarr:latest
-    container_name: remediarr
-    ports:
-      - "8189:8189"
-    environment:
-      # Required Settings
-      - SONARR_URL=http://sonarr:8989
-      - SONARR_API_KEY=your-sonarr-api-key-here
-      - RADARR_URL=http://radarr:7878
-      - RADARR_API_KEY=your-radarr-api-key-here
-      - SEERR_URL=http://seerr:5055
-      - SEERR_API_KEY=your-seerr-api-key-here
-      
-      # Optional: Enable debug logging for initial testing
-      - LOG_LEVEL=DEBUG
-      
-    restart: unless-stopped
-```
+**Replacement** can remove the existing file before a new copy is found. Leave manual approval enabled until you have checked the [processing rules](docs/web-ui.md#processing-rules) and confirmed the correct library is selected. For standard and 4K copies, see [multiple instances](docs/operations.md#multiple-instances).
 
-Start with: `docker-compose up -d`
+To track a replacement through to import, configure On Import and On Upgrade on each media manager, then enable **Wait for an import**. Use **Activity** to follow progress.
 
-### Option B: Environment File
+## If a report is missing
 
-1. Download `.env.example` from the repository
-2. Copy to `.env`: `cp .env.example .env`
-3. Edit `.env` with your settings:
-
-```bash
-# Minimum required settings
-SONARR_URL=http://localhost:8989
-SONARR_API_KEY=your-sonarr-api-key-here
-RADARR_URL=http://localhost:7878  
-RADARR_API_KEY=your-radarr-api-key-here
-SEERR_URL=http://localhost:5055
-SEERR_API_KEY=your-seerr-api-key-here
-
-# Enable debug for testing
-LOG_LEVEL=DEBUG
-```
-
-## Step 3: Configure Jellyseerr/Seerr Webhook
-
-1. Open Jellyseerr/Seerr → **Settings → Notifications → Webhooks**
-2. Click **Add Webhook**
-3. Configure:
-
-| Setting | Value |
-|---------|--------|
-| **Webhook URL** | `http://your-server-ip:8189/webhook/jellyseerr` |
-| **Request Method** | `POST` |
-| **Notification Types** | ✅ **Issue Reported** only |
-
-> Note: the path is `/webhook/jellyseerr` regardless of whether you're running Jellyseerr or Seerr — it's kept as-is so existing webhook configs don't break, and it works the same for both.
-
-4. **JSON Payload** - Copy this exactly:
-
-```json
-{
-  "event": "{{event}}",
-  "subject": "{{subject}}",
-  "message": "{{message}}",
-  "media": {
-    "media_type": "{{media_type}}",
-    "tmdbId": "{{media_tmdbid}}",
-    "tvdbId": "{{media_tvdbid}}",
-    "seasonNumber": "{{season_number}}",
-    "episodeNumber": "{{episode_number}}"
-  },
-  "issue": {
-    "issue_id": "{{issue_id}}",
-    "issue_type": "{{issue_type}}",
-    "issue_status": "{{issue_status}}",
-    "problemSeason": "{{affected_season}}",
-    "problemEpisode": "{{affected_episode}}"
-  },
-  "comment": {
-    "comment_message": "{{comment_message}}"
-  }
-}
-```
-
-5. Click **Save**
-
-> **Critical**: Only enable "Issue Reported". Other notification types will cause processing loops.
-
-## Step 4: Test the Setup
-
-### 1. Check Remediarr Status
-Visit `http://your-server:8189/health/detailed`
-
-You should see all services as "healthy".
-
-### 2. Test with a Real Issue
-
-1. Find a TV episode or movie in Jellyseerr
-2. Report an issue with one of these test comments:
-   - "no audio in this episode"
-   - "video glitch in this movie"  
-   - "missing subtitles"
-
-3. Watch the Remediarr logs:
-   ```bash
-   docker-compose logs -f remediarr
-   ```
-
-4. You should see:
-   - Webhook received
-   - Keywords detected
-   - Files deleted from Sonarr/Radarr
-   - New download triggered
-   - Comment posted in Jellyseerr
-   - Issue closed
-
-## Step 5: Customize (Optional)
-
-### Security
-Add webhook authentication:
-```bash
-WEBHOOK_SHARED_SECRET=your-secret-key-here
-```
-
-Then add the same secret in Jellyseerr webhook settings.
-
-### Notifications
-Enable Gotify notifications:
-```bash
-GOTIFY_URL=https://gotify.yourdomain.com
-GOTIFY_TOKEN=your-gotify-app-token
-```
-
-### Custom Keywords
-Add your own trigger words:
-```bash
-TV_AUDIO_KEYWORDS=no audio,no sound,missing audio,silent,muted
-MOVIE_WRONG_KEYWORDS=wrong movie,incorrect film,not the right one
-```
-
-## Troubleshooting
-
-### Common Issues
-
-**"Service Unhealthy" in health check**
-- Verify URLs are correct and services are running
-- Check API keys are valid
-- Ensure network connectivity between services
-
-**"Missing tvdbId/season/episode" errors**  
-- Verify the JSON payload in Jellyseerr matches exactly
-- Ensure issues are reported with season/episode info
-- Check that TV shows exist in Sonarr with correct TVDB IDs
-
-**Keywords not triggering actions**
-- Check spelling in your test comments
-- Enable `LOG_LEVEL=DEBUG` to see keyword matching
-- Verify custom keywords are comma-separated
-
-**Actions not working**
-- Check Sonarr/Radarr permissions for file deletion
-- Verify media exists in the *arr applications
-- Review logs for API errors
-
-### Debug Mode
-
-Enable detailed logging:
-```bash
-LOG_LEVEL=DEBUG
-```
-
-This shows:
-- Webhook payloads received
-- Keyword matching process  
-- API calls to Sonarr/Radarr
-- File operations
-- Comment posting
-
-### Getting Help
-
-If you're still having issues:
-
-1. **Check the logs** with `LOG_LEVEL=DEBUG`
-2. **Test the health endpoint**: `/health/detailed`  
-3. **Verify your configuration** against `.env.example`
-4. **Post an issue** on GitHub with logs and config (remove API keys!)
-
-## Next Steps
-
-Once working properly:
-- Set `LOG_LEVEL=INFO` to reduce log verbosity
-- Configure notifications for monitoring
-- Add webhook security for production use
-- Customize keywords for your users' language preferences
-
-## Keywords Reference
-
-### TV Shows
-- **Audio**: "no audio", "no sound", "missing audio", "audio issue"
-- **Video**: "no video", "black screen", "video glitch", "pixelation"  
-- **Subtitles**: "no subtitles", "missing subs", "subs out of sync"
-- **Other**: "buffering", "corrupt file", "playback error"
-
-### Movies  
-- **Audio/Video/Subs**: Same as TV shows
-- **Wrong Movie**: "wrong movie", "incorrect movie", "not the right movie"
-- **Other**: "buffering", "corrupt file", "playback error"
-
-All keywords are case-insensitive and matched as substrings, so "No Audio!" will match "no audio".
+Check `GET /health/detailed` on the Remediarr host. A successful HTTP response can still report a degraded service. Check the Seerr connection separately in **Connections**. Older Seerr issues do not appear automatically. See [troubleshooting](docs/operations.md#troubleshooting) for webhook errors and pending imports.

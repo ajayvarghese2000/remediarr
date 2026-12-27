@@ -1,0 +1,70 @@
+# Extending Remediarr
+
+Keep feature code inside the application. The existing webhook handlers own searches and media operations. Browser views only request actions from the authenticated API.
+
+## Where to make a change
+
+| Responsibility | Module |
+| --- | --- |
+| Application startup and optional UI registration | `app/main.py`, `app/config.py` |
+| Incoming notifications, authentication and normalisation | `app/webhooks/router.py`, `app/webhooks/seerr_payload.py` |
+| Matching, replacement and episode groups | `app/webhooks/handlers.py`, `app/webhooks/episode_groups.py` |
+| Connection metadata and read-only probes | `app/web/services.py` |
+| Validation, saved settings and runtime updates | `app/web/settings.py` |
+| Review policy, transitions and reconciliation | `app/web/policy.py`, `activity.py`, `recovery.py` |
+| Durable file writes and missing-file search intents | `app/services/storage.py`, `search_journal.py` |
+| Admin API and static mount | `app/web/router.py` |
+| Navigation, events and shared browser state | `app/web/static/dashboard.js`, `ui.js` |
+| Page modules | `overview.js`, `reports.js`, `connections.js`, `rules.js`, `webhooks.js` |
+
+## Add a service
+
+The `SERVICES` registry is the allowlist for the management API. The browser derives the connection cards, default ports and descriptions from it. Each entry is a frozen `Provider`. Implement the service client in `app/services/` and provide a synchronous `configure_primary(url, key)` adapter that updates its primary client. Add the matching uppercase `_URL` and `_API_KEY` fields to `Settings`. Use a lowercase identifier as the registry key.
+
+For example, a hypothetical optional service with an X-Api-Key status endpoint could register the following entry.
+
+```python
+"catalogue": Provider(
+    name="Catalogue",
+    port=9020,
+    description="Library metadata",
+    endpoint="/api/status",
+    configure=catalogue.configure_primary,
+    inspect_response=catalogue.inspect_status,
+    optional=True,
+),
+```
+
+The inspection callback receives parsed JSON. Validate the provider identity and return the version string or `None`. Raise `ValueError` for an unexpected response. Probes never forward redirects or expose response bodies. Add mock responses to `tests/test_web_services.py`. The existing provider adapter is suited to HTTP services using an API key, not arbitrary plugins supplied by browsers. Registering a card alone does not cause file changes.
+
+## Add a page or command
+
+1. Export a view function from a module under `app/web/static/`. It should render from the current state and escape untrusted strings with `esc` from `ui.js`.
+2. Import the function into `dashboard.js` and add an entry to `pages`. That registry drives navigation, titles and hash routing. Use an existing group or supply a new group name. Add a path in `icons.js` if needed. Use the shared CSS variables and components.
+3. Use a button with `data-action` and handle the event through the delegated dispatcher. Use the shared `api` helper. Keep credentials out of HTML, browser storage and URLs. The only browser-held credential is the current admin session token.
+4. Put new management endpoints on `api` in `app/web/router.py` so bearer authentication applies. Validate inputs with a narrow Pydantic model. Return explicit public fields. Hold `runtime.lock` while changing settings or processing a report. Keep outbound network checks bounded.
+5. Add a view test to `tests/web-ui.test.mjs` and an authenticated endpoint test to `tests/test_web_ui.py`. No bundler is needed.
+
+## Add a replacement rule
+
+Declare the environment field in `Settings`, its validated UI value in `Rules`, and the two bindings in `rules()` and `apply_rules()`. Add the browser control in `rules.js`. Keep the current default for installations that never enable the feature. Include all inputs that can change the approved action in `inspect_report`'s revision. Test a policy change between display and approval.
+
+Use the verified Seerr issue as the source for media identity. A review ID identifies a server-side snapshot. Never take a deletion target from an approval request. Store an intent before removing media. Mark a search accepted only when its command succeeds. Reconciliation can verify imports and retry missing-file searches through separate paths. Neither path may repeat a destructive action.
+
+For grouped replacements, pending keys identify a specific series, season and episode. An issue finishes only after the final outstanding key is confirmed. Retain other reports sharing a key. If changing the pending representation, update persistence and restart tests in the same change.
+
+## Run checks
+
+From the repository root, activate the virtual environment and run the following commands. Tests use fake responses and temporary data. Use a clean checkout without real credentials.
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+ruff check --select F app tests
+vulture app tests vulture_whitelist.py --exclude app/config.py
+node --test tests/web-ui.test.mjs
+```
+
+The view tests use Node 22.12 or later. Running the application needs Python only. Use a disposable data directory and a simulated media manager for manual testing. Verify both enabled and disabled startup, an empty activity list, a stale review, a duplicate delivery, and an interrupted search.
+
+The search-only policy, webhook compatibility, issue filters and recovery design were informed by [Seerr-Issues](https://github.com/constructorfleet/seerr-issues). Implementation uses Remediarr's existing Python services and handlers.
