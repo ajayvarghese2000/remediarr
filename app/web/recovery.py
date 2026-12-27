@@ -12,21 +12,45 @@ from app.web.policy import TITLE_LENGTH, redact
 from app.webhooks import handlers as hooks
 
 
+def _service(row: dict) -> str:
+    return "radarr" if row["media"] == "movie" else "sonarr"
+
+
 def _store(row: dict) -> dict:
-    return hooks._PENDING_MOVIE_IMPORTS if row["media"] == "movie" else hooks._PENDING_IMPORTS
+    pending = row.get("_pending")
+    instance = pending.get("instance", 0) if pending else row["_instance"]
+    return hooks.pending_imports(_service(row), instance)
 
 
-def _route(row: dict) -> str | None:
-    # Different instances can assign the same ID to unrelated files.
-    services = radarr if row["media"] == "movie" else sonarr
-    if set(services.instances()) != {0}:
+def _route(row: dict, instance: int, *, legacy: bool = False) -> str | None:
+    """Bind each pending record to the Seerr installation and the selected library."""
+    instances = hooks.configured_instances(_service(row))
+    if type(instance) is not int or instance not in instances:
         return None
-    urls = [cfg.SEERR_URL, cfg.RADARR_URL if services is radarr else cfg.SONARR_URL]
-    return hashlib.sha256(json.dumps(urls).encode()).hexdigest()
+    primary = cfg.RADARR_URL if row["media"] == "movie" else cfg.SONARR_URL
+    if legacy:
+        # Older records could only be restored on a single primary server.
+        if set(instances) != {0}:
+            return None
+        route = [cfg.SEERR_URL, primary]
+    else:
+        route = [cfg.SEERR_URL, _service(row), instance, instances[instance].base]
+        if instance == 0:
+            route.append(primary)
+    return hashlib.sha256(json.dumps(route).encode()).hexdigest()
+
+
+def route_matches(row: dict) -> bool:
+    pending = row.get("_pending") or {}
+    if not pending.get("route"):
+        return False
+    return pending["route"] == _route(row, pending.get("instance", 0), legacy="instance" not in pending)
 
 
 def capture(row: dict, issue: dict) -> bool:
     """Save the remaining import keys after each partial import."""
+    if not row.get("_pending") and row.get("_instance") is None:
+        return False
     keys = []
     title = ""
     for key, entry in _store(row).items():
@@ -45,7 +69,8 @@ def capture(row: dict, issue: dict) -> bool:
         media_id = "tmdbId" if row["media"] == "movie" else "tvdbId"
         row["_pending"] = {
             "target": int(issue["media"][media_id]),
-            "route": _route(row),
+            "instance": row["_instance"],
+            "route": _route(row, row["_instance"]),
             "since": time.time(),
             "title": redact(title, TITLE_LENGTH),
         }
@@ -71,7 +96,7 @@ def discard(row: dict) -> None:
 
 def rearm(row: dict) -> bool:
     pending = row.get("_pending") or {}
-    if not pending.get("route") or pending["route"] != _route(row) or expired(row):
+    if not route_matches(row) or expired(row):
         return False
     keys = pending.get("keys")
     width = 1 if row["media"] == "movie" else 3
@@ -98,26 +123,27 @@ def _fresh(event: dict, since: float) -> bool:
 async def _matches(row: dict) -> set[tuple[int, ...]]:
     """Match new import events to files still in the library."""
     pending = row["_pending"]
-    if not pending.get("route") or pending["route"] != _route(row):
+    if not route_matches(row):
         return set()
 
+    instance = pending.get("instance", 0)
     target = pending["target"]
     wanted = {tuple(key) for key in pending["keys"]}
     if row["media"] == "movie":
-        movie = await radarr.get_movie_by_tmdb(target)
+        movie = await radarr.get_movie_by_tmdb(target, instance=instance)
         if not movie or movie.get("tmdbId") != target or not movie.get("hasFile"):
             return set()
         movie_id = movie.get("id")
         if (movie_id,) not in wanted:
             return set()
 
-        history = await radarr._history_for_movie(movie_id)
+        history = await radarr._history_for_movie(movie_id, instance=instance)
         for event in history:
             if event.get("movieId") == movie_id and _fresh(event, pending["since"]):
                 return {(movie_id,)}
         return set()
 
-    series = await sonarr.get_series_by_tvdb(target)
+    series = await sonarr.get_series_by_tvdb(target, instance=instance)
     if not series or series.get("tvdbId") != target:
         return set()
 
@@ -125,7 +151,7 @@ async def _matches(row: dict) -> set[tuple[int, ...]]:
     if not series_id or any(key[0] != series_id for key in wanted):
         return set()
 
-    history = await sonarr._history_for_series(series_id)
+    history = await sonarr._history_for_series(series_id, instance=instance)
     imported = {
         event["episodeId"]
         for event in history
@@ -136,13 +162,13 @@ async def _matches(row: dict) -> set[tuple[int, ...]]:
         return set()
 
     matches = set()
-    for episode in await sonarr.list_episodes(series_id):
+    for episode in await sonarr.list_episodes(series_id, instance=instance):
         if episode.get("hasFile") and episode.get("id") in imported:
             matches.add((series_id, episode["seasonNumber"], episode["episodeNumber"]))
     return matches & wanted
 
 
-async def find(rows: list[dict]) -> tuple[list[tuple[str, dict]], int]:
+async def find(rows: list[dict]) -> tuple[list[tuple[str, int, dict]], int]:
     """Build import notifications for files confirmed across all linked reports."""
     limit = asyncio.Semaphore(4)
 
@@ -162,20 +188,21 @@ async def find(rows: list[dict]) -> tuple[list[tuple[str, dict]], int]:
 
         # A single notification closes every report linked to the file.
         wanted = {tuple(key) for key in row["_pending"]["keys"]}
-        found.update(matches)
-        blocked.update(wanted - matches)
+        instance = row["_pending"].get("instance", 0)
+        found.update((instance, key) for key in matches)
+        blocked.update((instance, key) for key in wanted - matches)
 
     events = []
     series = {}
-    for key in sorted(found - blocked):
+    for instance, key in sorted(found - blocked):
         if len(key) == 1:
-            events.append(("radarr", {"eventType": "Download", "movie": {"id": key[0]}}))
+            events.append(("radarr", instance, {"eventType": "Download", "movie": {"id": key[0]}}))
         else:
             series_id, season, episode = key
-            series.setdefault(series_id, []).append({"seasonNumber": season, "episodeNumber": episode})
+            series.setdefault((instance, series_id), []).append({"seasonNumber": season, "episodeNumber": episode})
 
-    for series_id, episodes in series.items():
+    for (instance, series_id), episodes in series.items():
         events.append(
-            ("sonarr", {"eventType": "Download", "series": {"id": series_id}, "episodes": episodes})
+            ("sonarr", instance, {"eventType": "Download", "series": {"id": series_id}, "episodes": episodes})
         )
     return events, errors

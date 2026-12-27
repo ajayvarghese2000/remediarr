@@ -15,7 +15,7 @@ _INSTANCES = I.load_instances("RADARR")
 
 def _instance(instance: int = 0) -> I.ArrInstance:
     inst = I.get_instance(_INSTANCES, instance)
-    if inst is None:
+    if inst is None or not inst.headers.get("X-Api-Key") or inst.base == "/api/v3":
         raise I.InstanceNotConfiguredError(
             f"Radarr instance {instance} is not configured "
             f"(set RADARR_URL_{instance}/RADARR_API_KEY_{instance})."
@@ -32,7 +32,7 @@ def instances() -> Dict[int, I.ArrInstance]:
 
 def configure_primary(url: str, key: str) -> None:
     """Update the primary connection between webhook dispatches."""
-    _INSTANCES[0] = I.ArrInstance(0, url + "/api/v3", {"X-Api-Key": key}, _INSTANCES[0].timeout)
+    _INSTANCES[0] = I.ArrInstance(0, url + "/api/v3", {"X-Api-Key": key} if key else {}, _INSTANCES[0].timeout)
 
 
 _client: Optional[httpx.AsyncClient] = None
@@ -41,7 +41,7 @@ def _client_lazy() -> httpx.AsyncClient:
     # is safe (base URL/headers are always passed per-request).
     global _client
     if _client is None:
-        _client = service_client(timeout=_instance(0).timeout)
+        _client = service_client(timeout=_INSTANCES[0].timeout)
     return _client
 
 async def get_movie_by_tmdb(tmdb: int, instance: int = 0) -> Optional[Dict[str, Any]]:

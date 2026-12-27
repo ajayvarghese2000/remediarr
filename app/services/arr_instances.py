@@ -1,27 +1,8 @@
-"""Multi-instance Sonarr/Radarr configuration.
+"""Sonarr and Radarr connections indexed by Seerr's service IDs.
 
-Seerr assigns each configured Sonarr/Radarr instance a 0-based index (this
-shows up as `media.serviceId`/`media.serviceId4k` in its issue API) in the
-order the instances were added in Seerr's own settings. This mirrors that
-ordering on remediarr's side:
-
-    SONARR_URL / SONARR_API_KEY / SONARR_HTTP_TIMEOUT       -> instance 0
-    SONARR_URL_1 / SONARR_API_KEY_1 / SONARR_HTTP_TIMEOUT_1  -> instance 1
-    SONARR_URL_2 / ...                                       -> instance 2
-    (and so on, same pattern for RADARR_*)
-
-Instance 0 is always required (existing single-instance config keeps working
-unchanged — zero config changes needed unless multiple instances are wanted).
-Additional instances are read directly via os.getenv rather than through
-pydantic Settings, since the count is open-ended and Settings needs a fixed
-set of declared fields.
-
-Keeping instances in the SAME order they were added in Seerr is the admin's
-responsibility — there's no stable identifier in Seerr's API to derive this
-automatically (see PROJECT.md's v3 planning section for why: `serviceUrl` is
-whatever the admin typed into Seerr's own instance config, sometimes a
-public address, sometimes an internal one, and not reliably matchable back
-to remediarr's own configured URLs).
+The environment uses the unnumbered variables for ID 0 and consecutive
+suffixes for additional servers. Dashboard overrides use the stored IDs
+directly, including any gaps left after deleting a server in Seerr.
 """
 
 import os
@@ -43,6 +24,8 @@ class ArrInstance:
     base: str  # already includes /api/v3, trailing slash stripped
     headers: dict
     timeout: int
+    quality: str | None = None
+    name: str = ""
 
 
 def load_instances(prefix: str) -> Dict[int, ArrInstance]:

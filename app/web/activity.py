@@ -56,7 +56,10 @@ def _save() -> None:
         return
 
     try:
-        storage.save_json(_storage, {"version": 1, "rows": list(_rows.values())})
+        saved = {"version": 1, "rows": list(_rows.values())}
+        if handlers._PENDING_INSTANCE_CLARIFICATION:
+            saved["clarifications"] = handlers._PENDING_INSTANCE_CLARIFICATION
+        storage.save_json(_storage, saved)
     except OSError as exc:
         raise HTTPException(503, "Cannot save activity. Check the web UI data directory.") from exc
 
@@ -69,11 +72,17 @@ def restore() -> None:
     for row in _waiting():
         recovery.discard(row)
     _rows.clear()
+    handlers._PENDING_INSTANCE_CLARIFICATION.clear()
     if _storage is None or not _storage.exists():
         return
     history = json.loads(_storage.read_text(encoding="utf-8"))
     if history.get("version") != 1:
         raise ValueError("Unsupported Remediarr activity file version.")
+
+    for issue, pending in history.get("clarifications", {}).items():
+        number = parse_id(issue)
+        if number and isinstance(pending, dict) and pending.get("target"):
+            handlers._PENDING_INSTANCE_CLARIFICATION[number] = pending
 
     changed = False
     for item in history["rows"][-_LIMIT:]:
@@ -104,6 +113,8 @@ def _add_report(row: dict) -> None:
         for report_id, report in _rows.items():
             if report["status"] not in _ACTIVE:
                 del _rows[report_id]
+                if report["issue"] != row["issue"]:
+                    handlers._PENDING_INSTANCE_CLARIFICATION.pop(report["issue"], None)
                 break
         else:
             raise HTTPException(503, "The review queue is full. Review a report first.")
@@ -152,6 +163,12 @@ def _expire() -> int:
 
 
 async def _dispatch(row: dict, issue: dict) -> dict:
+    service = "radarr" if row["media"] == "movie" else "sonarr"
+    if row["_instance"] is not None and row["_instance"] not in handlers.configured_instances(service):
+        set_status(row, "ignored", row["detail"])
+        _save()
+        return {"ok": True, "detail": "ignored: service not configured"}
+
     # Use the API response for both the review and the search.
     payload = {
         "issue": {"issue_id": row["issue"]},
@@ -179,7 +196,10 @@ async def _dispatch(row: dict, issue: dict) -> dict:
         raise
     if result.get("detail", "").startswith("ignored"):
         # Keep service errors and file paths in the server log.
-        set_status(row, "ignored", "No action taken. Check the matching rules and service logs.")
+        if row["issue"] in handlers._PENDING_INSTANCE_CLARIFICATION:
+            set_status(row, "ignored", "Waiting for an HD or 4K reply in Seerr.")
+        else:
+            set_status(row, "ignored", "No action taken. Check the matching rules and service logs.")
     elif recovery.capture(row, issue):
         set_status(row, "waiting", "Waiting for an import confirmation.")
     else:
@@ -212,6 +232,10 @@ async def receive(payload: dict, review: bool) -> dict:
     row = _new(number, payload)
     try:
         issue = await _read_issue(number)
+        if payload.get("notification_type") == "ISSUE_COMMENT":
+            reply = (payload.get("comment") or {}).get("comment_message", "")
+            if not handlers.matches_clarification(number, issue, reply):
+                return {"ok": True, "detail": "ignored: no matching quality reply"}
         inspect_report(row, issue)
     except (Exception, asyncio.CancelledError):
         set_status(row, "failed", "Could not read the issue from Seerr.")
@@ -239,6 +263,7 @@ async def decide(report_id: str, action: str) -> dict:
     if not row or row["status"] != "review":
         raise HTTPException(409, "This review is no longer available.")
     if action == "dismiss":
+        handlers._PENDING_INSTANCE_CLARIFICATION.pop(row["issue"], None)
         set_status(row, "dismissed", "Dismissed locally. The issue stays open in Seerr.")
         _save()
         return _public(row)
@@ -276,14 +301,15 @@ async def decide(report_id: str, action: str) -> dict:
     return _public(row)
 
 
-async def imported(service: str, payload: dict) -> dict:
+async def imported(service: str, payload: dict, instance: int = 0) -> dict:
     """Confirm the issues associated with this movie or episode import."""
     _expire()
+    store = handlers.pending_imports(service, instance)
     if service == "sonarr":
-        entries = [handlers._PENDING_IMPORTS.get(key) for key in handlers._sonarr_import_keys(payload)]
+        entries = [store.get(key) for key in handlers._sonarr_import_keys(payload)]
         handler = handlers.handle_sonarr_import
     else:
-        entries = [handlers._PENDING_MOVIE_IMPORTS.get(handlers._radarr_import_movie_id(payload))]
+        entries = [store.get(handlers._radarr_import_movie_id(payload))]
         handler = handlers.handle_radarr_import
     issue_ids = set()
     for entry in entries:
@@ -298,11 +324,16 @@ async def imported(service: str, payload: dict) -> dict:
             inspect_report(checked, issue)
         except Exception as exc:
             raise HTTPException(503, "Cannot verify this import with Seerr. Try again.") from exc
-        if checked["status"] != "review" or checked["_source"] != row["_source"]:
+        if (
+            checked["status"] != "review"
+            or checked["_source"] != row["_source"]
+            or checked["_instance"] != instance
+            or not recovery.route_matches(row)
+        ):
             recovery.discard(row)
             set_status(row, "interrupted", "The Seerr issue changed. No automatic closure attempted.")
             _save()
-    result = await handler(payload)
+    result = await handler(payload, instance=instance)
     for row in relevant:
         if row["status"] == "waiting" and not recovery.capture(row, None):
             set_status(row, "imported", f"{service.title()} confirmed the replacement import.")
@@ -316,9 +347,9 @@ async def reconcile() -> dict:
     expired = _expire()
     rows = _waiting()
     events, errors = await recovery.find(rows)
-    for service, event in events:
+    for service, instance, event in events:
         try:
-            await imported(service, event)
+            await imported(service, event, instance)
         except Exception:
             errors += 1
     return {

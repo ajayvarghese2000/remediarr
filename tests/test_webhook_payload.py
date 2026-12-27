@@ -139,3 +139,21 @@ def test_no_lookup_for_existing_id_ambiguous_instance_or_closed_issue(monkeypatc
     ):
         assert asyncio.run(enrich_issue(issue)) is issue
     http.get.assert_not_awaited()
+
+
+@pytest.mark.parametrize("quality,expected", [("standard", 55), ("4k", 81), (None, None)])
+def test_local_ids_on_a_single_library_without_service_ids(monkeypatch, quality, expected):
+    library = ArrInstance(7, "https://library/api/v3", {"X-Api-Key": "secret"}, 60, quality)
+    monkeypatch.setattr(radarr, "_INSTANCES", {7: library})
+    media = {"mediaType": "movie", "externalServiceId": 55, "externalServiceId4k": 81}
+    issue = {"status": 1, "media": media}
+    response = httpx.Response(200, request=httpx.Request("GET", library.base), json={"id": expected, "tmdbId": 123})
+    http = AsyncMock(get=AsyncMock(return_value=response))
+    monkeypatch.setattr(radarr, "_client", http)
+    result = asyncio.run(enrich_issue(issue))
+    if expected is None:
+        http.get.assert_not_awaited()
+        assert result is issue
+    else:
+        assert http.get.await_args.args[0] == f"{library.base}/movie/{expected}"
+        assert result["media"]["tmdbId"] == 123

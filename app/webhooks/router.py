@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, Header, HTTPException, Request
 
 from app.config import cfg
 from app.logging import log
 from app.webhooks.handlers import (
+    configured_instances,
     handle_jellyseerr,
     handle_radarr_import,
     handle_sonarr_import,
@@ -31,7 +31,18 @@ async def _payload(req: Request) -> dict | None:
     return body
 
 
-async def _record(service: str, payload: dict):
+def _callback_instance(service: str, instance: int | None) -> int:
+    libraries = configured_instances(service)
+    if instance is None:
+        if len(libraries) != 1:
+            raise HTTPException(409, f"Use /webhook/{service}/<Seerr service ID> for this library.")
+        return next(iter(libraries))
+    if instance not in libraries:
+        raise HTTPException(404, f"Unknown or disabled {service.title()} instance.")
+    return instance
+
+
+async def _record(service: str, payload: dict, instance: int | None = None):
     from app.web import activity, settings
     from app.web.runtime import lock
 
@@ -40,7 +51,7 @@ async def _record(service: str, payload: dict):
             raise HTTPException(503, "Connect Seerr and Radarr or Sonarr first.")
         if service == "seerr":
             return await activity.receive(payload, cfg.WEB_UI_REVIEW)
-        return await activity.imported(service, payload)
+        return await activity.imported(service, payload, _callback_instance(service, instance))
 
 
 def _eq(a: str, b: str) -> bool:
@@ -101,22 +112,33 @@ async def jellyseerr_webhook(
     return await handle_jellyseerr(payload)
 
 
-async def _import_webhook(req: Request, service: str, handler: Callable[[dict], Awaitable[dict]]) -> dict:
+async def _import_webhook(req: Request, service: str, instance: int | None = None) -> dict:
     # Sonarr and Radarr only support the shared header.
     _verify_header(req)
     payload = await _payload(req)
     if payload is None:
         return {"ok": True, "detail": "ignored: test notification"}
     if cfg.WEB_UI_ENABLED:
-        return await _record(service, payload)
-    return await handler(payload)
+        return await _record(service, payload, instance)
+    handler = handle_sonarr_import if service == "sonarr" else handle_radarr_import
+    return await handler(payload, instance=_callback_instance(service, instance))
 
 
 @router.post("/webhook/sonarr")
 async def sonarr_webhook(req: Request):
-    return await _import_webhook(req, "sonarr", handle_sonarr_import)
+    return await _import_webhook(req, "sonarr")
+
+
+@router.post("/webhook/sonarr/{instance:int}")
+async def sonarr_instance_webhook(req: Request, instance: int):
+    return await _import_webhook(req, "sonarr", instance)
 
 
 @router.post("/webhook/radarr")
 async def radarr_webhook(req: Request):
-    return await _import_webhook(req, "radarr", handle_radarr_import)
+    return await _import_webhook(req, "radarr")
+
+
+@router.post("/webhook/radarr/{instance:int}")
+async def radarr_instance_webhook(req: Request, instance: int):
+    return await _import_webhook(req, "radarr", instance)

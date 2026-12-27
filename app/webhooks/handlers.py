@@ -1,5 +1,7 @@
 import os
 import re
+import hashlib
+import json
 import asyncio
 import logging
 from typing import Any, Dict, Optional, Tuple, List
@@ -37,27 +39,23 @@ class AllSeasonsAmbiguousError(ValueError):
 
 
 def _as_instance_index(val: Any) -> Optional[int]:
-    """Parse a Seerr serviceId-shaped value (int, numeric string, or null/bool
-    junk) into an instance index, or None if it isn't a usable index."""
-    if isinstance(val, bool):
-        return None
-    if isinstance(val, int):
-        return val
-    if isinstance(val, str) and val.strip().isdigit():
-        return int(val.strip())
+    """Accept only non-negative service IDs, including zero."""
+    if re.fullmatch(r"[0-9]{1,10}", str(val)) and int(val) <= 2147483647:
+        return int(val)
     return None
 
 
+def configured_instances(service: str) -> dict:
+    """The primary slot may be empty when only numbered services are configured."""
+    manager = {"radarr": R, "sonarr": S}[service]
+    return {
+        index: item for index, item in manager.instances().items()
+        if getattr(item, "headers", None) and item.base != "/api/v3"
+    }
+
+
 def _resolve_instance(media: Dict[str, Any]) -> int:
-    """Which configured Sonarr/Radarr instance owns this media, per Seerr's
-    own multi-instance indexing. Seerr reports this as media.serviceId (or
-    serviceId4k for a 4K request) — a 0-based index into however many
-    Sonarr/Radarr instances are configured on the Seerr side, in the order
-    they were added there. Only used when serviceId/serviceId4k aren't BOTH
-    present — see _resolve_instance_for_action for that ambiguous case, which
-    is real and confirmed (a title available on both a standard and 4K
-    instance reports both fields on the very same issue). Default to instance
-    0 when Seerr reports neither, matching pre-v3 single-instance behavior."""
+    """Read a single Seerr service ID (zero for legacy single-server reports)."""
     media = media or {}
     sid = _as_instance_index((media or {}).get("serviceId"))
     if sid is not None:
@@ -76,38 +74,67 @@ QUALITY_4K_KEYWORDS_ENV = "QUALITY_4K_KEYWORDS"
 QUALITY_STANDARD_KEYWORDS_ENV = "QUALITY_STANDARD_KEYWORDS"
 
 
-def _quality_hint_from_text(text: str) -> Optional[str]:
-    """Scan free text (typically the reporter's own comment) for an explicit
-    quality signal. Returns "4k", "standard", or None if neither is present."""
+def _quality_hints(text: str) -> set[str]:
+    """Match complete phrases once. 'non-4k' contains '4k' but means HD."""
     if not text:
-        return None
-    t = text.lower()
-    if any(kw in t for kw in QUALITY_4K_KEYWORDS):
-        return "4k"
-    if any(kw in t for kw in QUALITY_STANDARD_KEYWORDS):
-        return "standard"
-    return None
+        return set()
+    words = QUALITY_4K_KEYWORDS | QUALITY_STANDARD_KEYWORDS
+    phrases = "|".join(re.escape(word) for word in sorted(words, key=len, reverse=True))
+    text = re.sub(r"[‐‑–—]", "-", " ".join(text.lower().split()))
+    matches = set(re.findall(r"(?<!\w)(?:" + phrases + r")(?!\w)", text))
+    hints = set()
+    if matches & QUALITY_4K_KEYWORDS:
+        hints.add("4k")
+    if matches & QUALITY_STANDARD_KEYWORDS:
+        hints.add("standard")
+    return hints
+
+
+def _quality_hint_from_text(text: str) -> Optional[str]:
+    hints = _quality_hints(text)
+    return hints.pop() if len(hints) == 1 else None
 
 
 def _resolve_instance_for_action(media: Dict[str, Any], reporter_text: str) -> Tuple[Optional[int], bool]:
-    """Resolve the instance to actually act on, handling the ambiguous
-    both-serviceId-and-serviceId4k case explicitly instead of silently
-    guessing. Returns (instance, needs_clarification):
-      - needs_clarification=True means we genuinely can't tell which library
-        this report is about and instance is meaningless (None) — the caller
-        should ask the reporter rather than act.
-      - Otherwise instance is the index to use, resolved either from an
-        explicit quality keyword in reporter_text or (when unambiguous)
-        the normal single-value fallback in _resolve_instance."""
+    """Return (service ID, ask about quality). Never guess between servers."""
     media = media or {}
     sid = _as_instance_index(media.get("serviceId"))
     sid4k = _as_instance_index(media.get("serviceId4k"))
-    if sid is not None and sid4k is not None and sid != sid4k:
-        hint = _quality_hint_from_text(reporter_text)
-        if hint is None:
+    if (
+        (media.get("serviceId") is not None and sid is None)
+        or (media.get("serviceId4k") is not None and sid4k is None)
+    ):
+        return None, False
+
+    kind = str(media.get("mediaType") or media.get("type") or "").lower()
+    service = "radarr" if kind == "movie" else "sonarr"
+    instances = configured_instances(service)
+    hints = _quality_hints(reporter_text)
+    if len(hints) > 1:
+        return None, True
+    hint = next(iter(hints), None)
+
+    reported_quality = None
+    if sid is None and sid4k is None:
+        if len(instances) != 1:
+            return None, False
+        instance = next(iter(instances))
+    elif sid is not None and sid4k is not None and sid != sid4k:
+        if not hint:
             return None, True
-        return (sid4k if hint == "4k" else sid), False
-    return _resolve_instance(media), False
+        instance = sid4k if hint == "4k" else sid
+        reported_quality = hint
+    else:
+        instance = _resolve_instance(media)
+        if sid != sid4k:
+            reported_quality = "4k" if sid4k is not None else "standard"
+
+    # The reporter, Seerr and a named library must agree whenever they specify
+    # quality. An environment-only connection may have no quality label.
+    configured_quality = getattr(instances.get(instance), "quality", None)
+    if len({hint, reported_quality, configured_quality} - {None}) > 1:
+        return None, False
+    return instance, False
 
 
 # env/config
@@ -138,9 +165,9 @@ MOV_VIDEO = set(_csv("MOVIE_VIDEO_KEYWORDS") or ["no video", "video missing", "b
 MOV_SUBS = set(_csv("MOVIE_SUBTITLE_KEYWORDS") or ["missing subs", "no subtitles", "bad subtitles", "wrong subs", "subs out of sync"])
 MOV_OTHER = set(_csv("MOVIE_OTHER_KEYWORDS") or ["buffering", "playback error", "corrupt file"])
 MOV_WRONG = set(_csv("MOVIE_WRONG_KEYWORDS") or ["not the right movie", "wrong movie", "incorrect movie"])
-QUALITY_4K_KEYWORDS = set(_csv(QUALITY_4K_KEYWORDS_ENV) or ["4k", "4 k", "uhd", "2160p"])
+QUALITY_4K_KEYWORDS = set(_csv(QUALITY_4K_KEYWORDS_ENV) or ["4k", "4 k", "uhd", "ultra hd", "ultra-hd", "2160p"])
 QUALITY_STANDARD_KEYWORDS = set(_csv(QUALITY_STANDARD_KEYWORDS_ENV) or [
-    "1080p", "1080", "standard", "regular", "non-4k", "non 4k", "sd version", "normal quality",
+    "hd", "1080p", "1080", "standard", "regular", "non-4k", "non 4k", "non4k", "sd version", "normal quality",
 ])
 
 def _bucket_for(text: str, media_type: Optional[str]) -> Optional[str]:
@@ -327,40 +354,66 @@ def _is_all_episodes(value: Any) -> bool:
         return True
     return False
 
-# CONFIRM_REPLACEMENT_IMPORT: issues awaiting a Sonarr "On Import" webhook before we
-# comment success + close. Keyed by (series_id, season, episode) -> {"issue_ids": set,
-# "title": str}. One episode can have several open issues (a re-open, or two people
-# reporting the same break); all of them close on the single import. In-memory and
-# best-effort: cleared on restart (a pending issue simply stays open — fail-safe).
-#
-# Known limitation (multi-instance, v3): this key is NOT instance-scoped.
-# series_id/movie_id are only unique within one Sonarr/Radarr instance's own
-# database, and Sonarr/Radarr's native "On Import" webhook carries no Seerr
-# serviceId concept to disambiguate which instance fired it. Two different
-# instances both happening to use the same series_id/movie_id for unrelated
-# shows/movies (very unlikely, but not impossible) could cross-wire a pending
-# entry. Deliberately left unfixed for now — the routing fix (v3 PR 2) matters
-# far more than this edge case, and instance-scoping this map would need every
-# import webhook to also identify which instance sent it, which Sonarr/Radarr
-# don't provide directly. Revisit if it ever actually bites someone.
-_PENDING_IMPORTS: Dict[Tuple[int, int, int], Dict[str, Any]] = {}
+# Local movie and series IDs can collide across instances. Keep each library's
+# pending records together so grouped episodes and individual reports can share
+# the same import without ever matching a different server.
+_PENDING_IMPORTS: episode_groups.Pending = {}
+_PENDING_MOVIE_IMPORTS: Dict[int, Dict[str, Any]] = {}
+_EXTRA_IMPORTS: dict[tuple[str, int], dict] = {}
 
-# Multi-instance 4K ambiguity: issues waiting on the reporter to say which
-# library ("4k" or "standard") their report is about, keyed by issue_id ->
-# {"bucket": str, "title": str}. Needed because in keyword-scan mode
-# (ISSUE_TYPE_AS_BUCKET=false) the reply itself ("4k") won't match any bucket
-# keyword on its own — the bucket we already determined when we first asked
-# has to be remembered so the reply resumes the original fix instead of
-# dead-ending as "no actionable keywords". In-memory/best-effort like
-# _PENDING_IMPORTS: cleared on restart, issue simply stays open (fail-safe).
+
+def pending_imports(service: str, instance: int) -> dict:
+    if instance == 0:
+        return _PENDING_MOVIE_IMPORTS if service == "radarr" else _PENDING_IMPORTS
+    return _EXTRA_IMPORTS.setdefault((service, instance), {})
+
+
+# A quality-only reply needs the original keyword bucket and episode selection.
 _PENDING_INSTANCE_CLARIFICATION: Dict[int, Dict[str, Any]] = {}
 
+
+def _clarification_target(issue: dict) -> str:
+    """Do not carry an old action across a library remap or a changed report."""
+    media = issue.get("media") or {}
+    context = _extract_issue_context(issue)
+    service = "radarr" if context["media_type"] == "movie" else "sonarr"
+    libraries = configured_instances(service)
+    target = [
+        cfg.SEERR_URL, service, issue.get("id"), issue.get("createdAt"), issue.get("issueType"),
+        media.get("id"), media.get("tmdbId"), media.get("tvdbId"),
+        issue.get("problemSeason", context["season"]), issue.get("problemEpisode", context["episode"]),
+    ]
+    for field in ("serviceId", "serviceId4k"):
+        index = _as_instance_index(media.get(field))
+        library = libraries.get(index)
+        target.append([index, library.base if library else None, getattr(library, "quality", None)])
+    return hashlib.sha256(json.dumps(target).encode()).hexdigest()
+
+
+def is_quality_reply(number: int, message: str) -> bool:
+    """Filter unrelated and bot comments before acquiring the web settings lock."""
+    if number not in _PENDING_INSTANCE_CLARIFICATION or is_our_comment(message):
+        return False
+    phrase = message.strip().lower().rstrip(".!")
+    return phrase in (QUALITY_4K_KEYWORDS ^ QUALITY_STANDARD_KEYWORDS)
+
+
+def matches_clarification(number: int, issue: dict, message: str) -> bool:
+    pending = _PENDING_INSTANCE_CLARIFICATION.get(number)
+    if not pending or pending.get("target") != _clarification_target(issue):
+        return False
+    if str(issue.get("status")).lower() not in ("open", "1"):
+        return False
+    current = _extract_issue_context(issue)["last_human_comment"]
+    return is_quality_reply(number, current) and current == message.strip()
+
+
 def has_pending_imports() -> bool:
-    return bool(_PENDING_IMPORTS or _PENDING_MOVIE_IMPORTS)
+    return bool(_PENDING_IMPORTS or _PENDING_MOVIE_IMPORTS or any(_EXTRA_IMPORTS.values()))
 
 
 def _register_pending_import(series_id: int, season: int, episode: int,
-                             issue_id: int, title: str) -> bool:
+                             issue_id: int, title: str, instance: int = 0) -> bool:
     """Arm an issue to be closed when Sonarr imports (series_id, season, episode).
 
     Returns True if this is the first issue waiting on that episode (the caller
@@ -369,9 +422,10 @@ def _register_pending_import(series_id: int, season: int, episode: int,
     download — just merge this issue_id; all waiting issues close on the import).
     """
     key = (series_id, season, episode)
-    existing = _PENDING_IMPORTS.get(key)
+    store = pending_imports("sonarr", instance)
+    existing = store.get(key)
     if existing is None:
-        _PENDING_IMPORTS[key] = {"issue_ids": {issue_id}, "title": title}
+        store[key] = {"issue_ids": {issue_id}, "title": title}
         fresh = True
     else:
         existing["issue_ids"].add(issue_id)
@@ -379,7 +433,7 @@ def _register_pending_import(series_id: int, season: int, episode: int,
     log.info("Awaiting Sonarr import to confirm issue %s (%s S%02dE%02d) — %s; %d episode(s) pending",
              issue_id, title, season, episode,
              "new remediation" if fresh else "merged into in-flight remediation",
-             len(_PENDING_IMPORTS))
+             len(store))
     return fresh
 
 def _sonarr_import_keys(payload: Dict[str, Any]) -> List[Tuple[int, int, int]]:
@@ -395,31 +449,34 @@ def _sonarr_import_keys(payload: Dict[str, Any]) -> List[Tuple[int, int, int]]:
     if (payload.get("eventType") or "") != "Download":
         return []
     series = payload.get("series") or {}
-    sid = series.get("id")
-    if not isinstance(sid, int):
+    sid = series.get("id") if isinstance(series, dict) else None
+    if type(sid) is not int or sid < 1:
         return []
     keys: List[Tuple[int, int, int]] = []
-    for ep in (payload.get("episodes") or []):
+    episodes = payload.get("episodes")
+    if not isinstance(episodes, list):
+        return []
+    for ep in episodes:
+        if not isinstance(ep, dict):
+            continue
         s = ep.get("seasonNumber")
         e = ep.get("episodeNumber")
-        if isinstance(s, int) and isinstance(e, int):
+        if type(s) is int and type(e) is int:
             keys.append((sid, s, e))
     return keys
 
-# CONFIRM_REPLACEMENT_IMPORT (movies): issues awaiting a Radarr "On Import" webhook.
-# Keyed by radarr movie_id -> {"issue_ids": set, "title": str}. In-memory, best-effort.
-_PENDING_MOVIE_IMPORTS: Dict[int, Dict[str, Any]] = {}
 
-def _register_pending_movie_import(movie_id: int, issue_id: int, title: str) -> bool:
+def _register_pending_movie_import(movie_id: int, issue_id: int, title: str, instance: int = 0) -> bool:
     """Arm an issue to be closed when Radarr imports movie_id.
 
     Returns True if this is the first issue waiting on that movie (caller should
     delete + re-search), False if a remediation is already in flight (caller should
     skip delete/search and just attach this issue_id to the existing entry).
     """
-    existing = _PENDING_MOVIE_IMPORTS.get(movie_id)
+    store = pending_imports("radarr", instance)
+    existing = store.get(movie_id)
     if existing is None:
-        _PENDING_MOVIE_IMPORTS[movie_id] = {"issue_ids": {issue_id}, "title": title}
+        store[movie_id] = {"issue_ids": {issue_id}, "title": title}
         fresh = True
     else:
         existing["issue_ids"].add(issue_id)
@@ -427,7 +484,7 @@ def _register_pending_movie_import(movie_id: int, issue_id: int, title: str) -> 
     log.info("Awaiting Radarr import to confirm issue %s (%s) — %s; %d movie(s) pending",
              issue_id, title,
              "new remediation" if fresh else "merged into in-flight remediation",
-             len(_PENDING_MOVIE_IMPORTS))
+             len(store))
     return fresh
 
 def _radarr_import_movie_id(payload: Dict[str, Any]) -> Optional[int]:
@@ -440,8 +497,8 @@ def _radarr_import_movie_id(payload: Dict[str, Any]) -> Optional[int]:
     if (payload.get("eventType") or "") != "Download":
         return None
     movie = payload.get("movie") or {}
-    mid = movie.get("id")
-    if not isinstance(mid, int) or isinstance(mid, bool):
+    mid = movie.get("id") if isinstance(movie, dict) else None
+    if type(mid) is not int or mid < 1:
         return None
     return mid
 
@@ -713,7 +770,7 @@ async def _handle_movie(issue_id: int, movie: Dict[str, Any], bucket: str, insta
     # Confirm-import mode applies only to replace buckets (audio/video/subtitle/wrong).
     # "other"/search-only and Bazarr-handled subtitle fixes always close at action time.
     confirm = cfg.CONFIRM_REPLACEMENT_IMPORT and bucket in ("audio", "video", "subtitle", "wrong")
-    already_pending = confirm and movie_id in _PENDING_MOVIE_IMPORTS
+    already_pending = confirm and movie_id in pending_imports("radarr", instance)
 
     # Delete + re-search unless a remediation for this movie is already in flight.
     if not already_pending:
@@ -729,7 +786,7 @@ async def _handle_movie(issue_id: int, movie: Dict[str, Any], bucket: str, insta
     # The Radarr "On Import" webhook (handle_radarr_import) finalizes it once the
     # replacement is actually on disk.
     if confirm:
-        _register_pending_movie_import(movie_id, issue_id, title)
+        _register_pending_movie_import(movie_id, issue_id, title, instance)
         if COMMENT_ON_ACTION:
             msg = MSG_MOVIE_SEARCHING.format(title=title)
             await jelly_comment(issue_id, f"{PREFIX} {msg}")
@@ -755,7 +812,8 @@ async def _confirm_tv_group(issue_id: int, series: Dict[str, Any], season: int,
     series_id = series["id"]
     title = series.get("title") or f"Series {series_id}"
     rows = await S.list_episodes(series_id, instance=instance)
-    targets = episode_groups.select_targets(series_id, season, episodes, rows, _PENDING_IMPORTS)
+    store = pending_imports("sonarr", instance)
+    targets = episode_groups.select_targets(series_id, season, episodes, rows, store)
     if not targets:
         if COMMENT_ON_ACTION:
             await jelly_comment(issue_id, f"{PREFIX} Check the reported episodes in Sonarr. No files changed.")
@@ -765,7 +823,7 @@ async def _confirm_tv_group(issue_id: int, series: Dict[str, Any], season: int,
     # uses one EpisodeSearch for the remaining IDs, never a second SeasonSearch.
     fresh = []
     for key, episode_id in targets.items():
-        if _register_pending_import(*key, issue_id, title):
+        if _register_pending_import(*key, issue_id, title, instance):
             fresh.append(episode_id)
     try:
         if fresh:
@@ -777,7 +835,7 @@ async def _confirm_tv_group(issue_id: int, series: Dict[str, Any], season: int,
                 await S.trigger_episode_search(fresh, instance=instance)
     except (Exception, asyncio.CancelledError):
         # Do not consume an unrelated future import after a failed search.
-        episode_groups.withdraw(_PENDING_IMPORTS, targets, issue_id)
+        episode_groups.withdraw(store, targets, issue_id)
         raise
 
     noun = "episode" if len(targets) == 1 else "episodes"
@@ -904,7 +962,7 @@ async def _handle_tv(issue_id: int, series: Dict[str, Any], season: int, episode
     # subtitle fixes return early above and always close at action time (a Bazarr
     # search produces no Sonarr import to wait for).
     confirm = cfg.CONFIRM_REPLACEMENT_IMPORT and bucket in ("audio", "video", "subtitle", "wrong")
-    already_pending = confirm and (series_id, season, episode) in _PENDING_IMPORTS
+    already_pending = confirm and (series_id, season, episode) in pending_imports("sonarr", instance)
 
     # Delete + re-search — unless a remediation for this exact episode is already in
     # flight (same download in progress); re-deleting it would be wasteful, so we
@@ -923,7 +981,7 @@ async def _handle_tv(issue_id: int, series: Dict[str, Any], season: int, episode
     # pending and post an interim comment; the Sonarr "On Import" webhook
     # (handle_sonarr_import) finalizes it once the replacement is actually on disk.
     if confirm:
-        _register_pending_import(series_id, season, episode, issue_id, title)
+        _register_pending_import(series_id, season, episode, issue_id, title, instance)
         if COMMENT_ON_ACTION:
             msg = MSG_TV_SEARCHING.format(title=title, season=season, episode=episode)
             await jelly_comment(issue_id, f"{PREFIX} {msg}")
@@ -943,7 +1001,7 @@ async def _handle_tv(issue_id: int, series: Dict[str, Any], season: int, episode
 
     await notify("Remediarr - TV", f"{title} S{season:02d}E{episode:02d}: fixed")
 
-async def handle_sonarr_import(payload: Dict[str, Any]) -> Dict[str, Any]:
+async def handle_sonarr_import(payload: Dict[str, Any], instance: int = 0) -> Dict[str, Any]:
     """Sonarr "On Import" webhook entry (POST /webhook/sonarr).
 
     Only acts when CONFIRM_REPLACEMENT_IMPORT armed an issue: matches the imported
@@ -954,19 +1012,20 @@ async def handle_sonarr_import(payload: Dict[str, Any]) -> Dict[str, Any]:
     if not keys:
         return {"ok": True, "detail": "ignored: not an import event"}
 
+    store = pending_imports("sonarr", instance)
     handled = 0
     for key in dict.fromkeys(keys):
         # Claim the entry atomically (pop) so a duplicate webhook — Sonarr fires
         # both "On Import" and "On Import Complete" for the same file — sees None
         # and no-ops instead of double-closing.
-        pending = _PENDING_IMPORTS.pop(key, None)
+        pending = store.pop(key, None)
         if not pending:
             continue
         _, season, episode = key
         title = pending["title"]
         # Complete a grouped issue only on its last outstanding episode.
         # Single-episode issues sharing this file still finish immediately.
-        issue_ids = episode_groups.completed(_PENDING_IMPORTS, pending["issue_ids"])
+        issue_ids = episode_groups.completed(store, pending["issue_ids"])
         if not issue_ids:
             handled += 1
             continue
@@ -992,7 +1051,7 @@ async def handle_sonarr_import(payload: Dict[str, Any]) -> Dict[str, Any]:
                             issue_id, title, season, episode, e)
                 failed.add(issue_id)
         if failed:
-            entry = _PENDING_IMPORTS.setdefault(key, {"issue_ids": set(), "title": title})
+            entry = store.setdefault(key, {"issue_ids": set(), "title": title})
             entry["issue_ids"].update(failed)
         if len(failed) < len(issue_ids):
             await notify("Remediarr - TV", f"{title} S{season:02d}E{episode:02d}: replacement imported")
@@ -1002,7 +1061,7 @@ async def handle_sonarr_import(payload: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": True, "detail": f"import handled: {handled}"}
     return {"ok": True, "detail": "ignored: no pending issue for this import"}
 
-async def handle_radarr_import(payload: Dict[str, Any]) -> Dict[str, Any]:
+async def handle_radarr_import(payload: Dict[str, Any], instance: int = 0) -> Dict[str, Any]:
     """Radarr "On Import" webhook entry (POST /webhook/radarr).
 
     Only acts when CONFIRM_REPLACEMENT_IMPORT armed an issue: matches the imported
@@ -1013,7 +1072,8 @@ async def handle_radarr_import(payload: Dict[str, Any]) -> Dict[str, Any]:
     if movie_id is None:
         return {"ok": True, "detail": "ignored: not an import event"}
 
-    pending = _PENDING_MOVIE_IMPORTS.pop(movie_id, None)
+    store = pending_imports("radarr", instance)
+    pending = store.pop(movie_id, None)
     if not pending:
         return {"ok": True, "detail": "ignored: no pending issue for this import"}
 
@@ -1029,13 +1089,16 @@ async def handle_radarr_import(payload: Dict[str, Any]) -> Dict[str, Any]:
                 await jelly_comment(issue_id, f"{PREFIX} {msg}")
             if CLOSE_ISSUES:
                 closed = await jelly_close(issue_id)
+                if not closed:
+                    failed.add(issue_id)
                 log.info("Issue %s close attempt: %s", issue_id, "success" if closed else "failed")
         except Exception as e:
             log.warning("Finalize failed for issue %s (%s); re-arming: %s", issue_id, title, e)
             failed.add(issue_id)
 
     if failed:
-        _PENDING_MOVIE_IMPORTS[movie_id] = {"issue_ids": failed, "title": title}
+        entry = store.setdefault(movie_id, {"issue_ids": set(), "title": title})
+        entry["issue_ids"].update(failed)
     if len(failed) < len(issue_ids):
         await notify("Remediarr - Movie", f"{title}: replacement imported")
         return {"ok": True, "detail": "import handled"}
@@ -1066,6 +1129,14 @@ async def handle_jellyseerr(payload: Dict[str, Any], *,
     # Fetch the full issue details and merge with payload
     issue = verified_issue if verified_issue is not None else await jelly_fetch_issue(issue_id)
     
+    if payload.get("notification_type") == "ISSUE_COMMENT":
+        reply = (payload.get("comment") or {}).get("comment_message", "")
+        if not matches_clarification(issue_id, issue, reply):
+            return {"ok": True, "detail": "ignored: no matching quality reply"}
+        # Do not use unverified notification fields to select a library or episode.
+        verified_issue = issue
+        payload = {"issue": {"issue_id": issue_id}}
+
     # Create enriched payload with both original payload and fetched issue data
     enriched_payload = {
         **payload,
@@ -1073,6 +1144,11 @@ async def handle_jellyseerr(payload: Dict[str, Any], *,
         "media": {**(payload.get("media") or {}), **(issue.get("media") or {})},
     }
     
+    # A stale notification cannot supply an extra service ID absent from Seerr.
+    if issue.get("media"):
+        for name in ("serviceId", "serviceId4k"):
+            enriched_payload["media"][name] = issue["media"].get(name)
+
     # Restrict standalone webhooks too. Without an explicit filter, older
     # Seerr payloads that omit issueType remain valid for keyword matching.
     allowed_types = {n.strip() for n in cfg.ISSUE_TYPES.split(",")}
@@ -1182,20 +1258,40 @@ async def handle_jellyseerr(payload: Dict[str, Any], *,
         sid = media.get("serviceId")
         sid4k = media.get("serviceId4k")
         title_hint = media.get("title") or media.get("name") or "this title"
-        _PENDING_INSTANCE_CLARIFICATION[issue_id] = {"bucket": bucket, "title": title_hint}
+        pending = {"bucket": bucket, "target": _clarification_target(issue)}
+        if media_type in ("tv", "series"):
+            season = _to_int_or_none(issue.get("problemSeason", issue.get("affectedSeason")))
+            if season is not None:
+                try:
+                    pending["episodes"] = episode_groups.parse_episodes(last, season)
+                except ValueError:
+                    return {"ok": True, "detail": "ignored: ambiguous episode list"}
+        _PENDING_INSTANCE_CLARIFICATION[issue_id] = pending
         log.info("Issue %s: ambiguous instance (serviceId=%s serviceId4k=%s) — asking reporter to clarify",
                  issue_id, sid, sid4k)
         if COMMENT_ON_ACTION:
             msg = (
-                f"{PREFIX} {title_hint} is available on both a standard and a 4K library here, and I "
-                f"can't tell which one this report is about. Reply with \"4k\" or \"standard\" and I'll "
-                f"pick this up from there."
+                f"{PREFIX} Which copy of {title_hint} is affected? "
+                f'Reply with "HD" or "4K" so I can check the right library.'
             )
             await jelly_comment(issue_id, msg)
         return {"ok": True, "detail": "ignored: ambiguous instance (4k vs standard), awaiting clarification"}
 
+    if instance is None:
+        return {"ok": True, "detail": "ignored: invalid or ambiguous Seerr service ID"}
+
+    if instance != 0 and bucket == "subtitle" and _is_bazarr_enabled():
+        # The single Bazarr connection only knows the primary libraries.
+        return {"ok": True, "detail": "ignored: Bazarr is only connected to the primary library"}
+
     # Resolved (possibly via a clarification reply) — clear any pending entry.
-    _PENDING_INSTANCE_CLARIFICATION.pop(issue_id, None)
+    clarification = _PENDING_INSTANCE_CLARIFICATION.pop(issue_id, None)
+    if (
+        clarification
+        and clarification.get("target")
+        and clarification["target"] != _clarification_target(issue)
+    ):
+        return {"ok": True, "detail": "ignored: the issue or library changed"}
 
     # Cooldown guard
     if _under_cooldown(issue_id):
@@ -1286,6 +1382,11 @@ async def handle_jellyseerr(payload: Dict[str, Any], *,
                 if COMMENT_ON_ACTION:
                     await jelly_comment(issue_id, f"{PREFIX} Please check the season and episode numbers.")
                 return {"ok": True, "detail": "ignored: ambiguous episode list"}
+
+            if clarification and clarification.get("episodes"):
+                if specific_eps and specific_eps != clarification["episodes"]:
+                    return {"ok": True, "detail": "ignored: episode selection changed"}
+                specific_eps = clarification["episodes"]
 
             if specific_eps:
                 scope = "specific episodes"

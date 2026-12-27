@@ -10,7 +10,7 @@ from app.webhooks import handlers as H
 
 @pytest.fixture(autouse=True)
 def services(monkeypatch):
-    for name in ("_PENDING_IMPORTS", "_PENDING_MOVIE_IMPORTS", "_COOLDOWN"):
+    for name in ("_PENDING_IMPORTS", "_PENDING_MOVIE_IMPORTS", "_EXTRA_IMPORTS", "_COOLDOWN"):
         monkeypatch.setattr(H, name, {})
     for name in ("CONFIRM_REPLACEMENT_IMPORT", "BLOCKLIST_ON_REPLACE", "ISSUE_TYPE_AS_BUCKET"):
         monkeypatch.setattr(H.cfg, name, True)
@@ -56,7 +56,8 @@ def _import(*episodes):
                 "eventType": "Download",
                 "series": {"id": 9},
                 "episodes": [{"seasonNumber": 1, "episodeNumber": n} for n in episodes],
-            }
+            },
+            instance=2,
         )
     )
 
@@ -66,15 +67,15 @@ def test_season_waits_for_each_replaced_file_once():
     H.S.trigger_season_search.assert_awaited_once_with(9, 1, instance=2)
     H.S.blocklist_current_releases.assert_awaited_once_with(9, [101, 102, 103], instance=2)
     H.S.delete_episodefiles.assert_awaited_once_with(9, [101, 102, 103], instance=2)
-    assert set(H._PENDING_IMPORTS) == {(9, 1, n) for n in (1, 2, 3)}
+    assert set(H.pending_imports("sonarr", 2)) == {(9, 1, n) for n in (1, 2, 3)}
     _import(3, 1, 1)
     _import(3)
     H.jelly_close.assert_not_awaited()
-    assert set(H._PENDING_IMPORTS) == {(9, 1, 2)}
+    assert set(H.pending_imports("sonarr", 2)) == {(9, 1, 2)}
     _import(2)
     _import(2)
     H.jelly_close.assert_awaited_once_with(51)
-    assert not H._PENDING_IMPORTS
+    assert not H.pending_imports("sonarr", 2)
 
 
 def test_overlapping_single_group_and_season_do_not_repeat_work(services):
@@ -99,7 +100,7 @@ def test_failed_group_search_releases_only_its_own_keys(monkeypatch):
     monkeypatch.setattr(H.S.trigger_episode_search, "side_effect", RuntimeError("Sonarr unavailable"))
     with pytest.raises(RuntimeError):
         _report(52, "bad video S01E01, S01E02")
-    assert H._PENDING_IMPORTS == {(9, 1, 1): {"issue_ids": {51}, "title": "Series"}}
+    assert H.pending_imports("sonarr", 2) == {(9, 1, 1): {"issue_ids": {51}, "title": "Series"}}
     H.jelly_close.assert_not_awaited()
 
 
@@ -120,7 +121,7 @@ def test_search_only_skips_delete_and_blocklist(message, episode, monkeypatch):
     H.S.delete_episodefiles.assert_not_awaited()
     H.S.delete_all_episodefiles_for_season.assert_not_awaited()
     assert H.S.trigger_season_search.await_count + H.S.trigger_episode_search.await_count == 1
-    assert not H._PENDING_IMPORTS
+    assert not H.pending_imports("sonarr", 2)
     assert "search" in H.jelly_comment.await_args.args[1]
 
 
@@ -155,7 +156,7 @@ def test_confirmation_disabled_preserves_immediate_close(monkeypatch):
     H.S.delete_all_episodefiles_for_season.assert_awaited_once_with(9, 1, instance=2)
     H.S.trigger_season_search.assert_awaited_once_with(9, 1, instance=2)
     H.jelly_close.assert_awaited_once_with(19)
-    assert not H._PENDING_IMPORTS
+    assert not H.pending_imports("sonarr", 2)
 
 
 def test_standalone_type_filter_uses_verified_seerr_type(monkeypatch):
@@ -181,4 +182,4 @@ def test_subtitle_group_uses_bazarr_without_waiting_for_video(monkeypatch):
     asyncio.run(H._handle_tv_season(11, series, 1, "subtitle"))
     H.jelly_close.assert_awaited_once_with(11)
     H.S.delete_episodefiles.assert_not_awaited()
-    assert not H._PENDING_IMPORTS
+    assert not H.pending_imports("sonarr", 2)

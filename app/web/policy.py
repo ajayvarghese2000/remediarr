@@ -25,7 +25,7 @@ def set_status(row: dict, status: str, detail: str) -> None:
 
 def redact(value: str, limit: int) -> str:
     # Remove credentials before saving the report to disk.
-    credentials = (
+    credentials = [
         cfg.WEB_UI_SETUP_CODE,
         cfg.WEB_UI_TOKEN,
         cfg.WEBHOOK_HEADER_VALUE,
@@ -34,7 +34,10 @@ def redact(value: str, limit: int) -> str:
         cfg.SONARR_API_KEY,
         cfg.RADARR_API_KEY,
         cfg.BAZARR_API_KEY,
-    )
+    ]
+    for service in ("radarr", "sonarr"):
+        for library in handlers.configured_instances(service).values():
+            credentials.append(library.headers.get("X-Api-Key"))
 
     for credential in credentials:
         if credential and len(credential) >= 4:
@@ -96,6 +99,15 @@ def _update_revision(row: dict, issue: dict, message: str, bucket: str | None) -
         handlers.CLOSE_ISSUES,
         handlers.COMMENT_ON_ACTION,
     ]
+    # Reconnecting a numbered service to another server invalidates old approvals.
+    if row.get("_instance") is not None:
+        service = "radarr" if row["media"] == "movie" else "sonarr"
+        library = handlers.configured_instances(service).get(row["_instance"])
+        action.extend([
+            row["_instance"],
+            library.base if library else None,
+            getattr(library, "quality", None),
+        ])
     row["_revision"] = hashlib.sha256(json.dumps(action).encode()).hexdigest()
 
 
@@ -112,11 +124,11 @@ def _check_issue(row: dict, issue: dict, target: object) -> str | None:
         return "Seerr did not supply a media identifier."
 
     if row["media"] == "movie":
-        if not cfg.RADARR_URL or not cfg.RADARR_API_KEY:
+        if not handlers.configured_instances("radarr"):
             return "Connect Radarr to process movie reports."
         return None
 
-    if not cfg.SONARR_URL or not cfg.SONARR_API_KEY:
+    if not handlers.configured_instances("sonarr"):
         return "Connect Sonarr to process TV reports."
 
     if row["season"] is None or row["episode"] is None:
@@ -177,11 +189,30 @@ def inspect_report(row: dict, issue: dict) -> None:
         catalogue = "TMDB"
         target = media.get("tmdbId")
 
+    row["_instance"], clarify = handlers._resolve_instance_for_action(media, message)
     _update_revision(row, issue, message, bucket)
     reason = _check_issue(row, issue, target)
     if reason:
         set_status(row, "ignored", reason)
         return
 
-    description = _action_description(row, bucket)
+    service = "radarr" if kind == "movie" else "sonarr"
+    instance = row["_instance"]
+    if clarify:
+        description = "Specify HD or 4K in Seerr to identify the affected copy."
+    elif instance is None:
+        set_status(row, "ignored", "Seerr did not identify a single valid library.")
+        return
+    elif instance != 0 and bucket == "subtitle" and not cfg.SEARCH_ONLY and handlers._is_bazarr_enabled():
+        set_status(row, "ignored", "Bazarr is only connected to the primary library.")
+        return
+    elif instance not in handlers.configured_instances(service):
+        description = f"{service.title()} #{instance} is not connected. The issue will stay open."
+    else:
+        library = handlers.configured_instances(service)[instance]
+        label = f"{service.title()} #{instance}"
+        if getattr(library, "name", ""):
+            quality = "4K" if library.quality == "4k" else "Standard / HD"
+            label += f" ({redact(library.name, 100)}, {quality})"
+        description = f"{label}. {_action_description(row, bucket)}"
     set_status(row, "review", f"{catalogue} #{target}. {description}")

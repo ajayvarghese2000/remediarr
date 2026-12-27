@@ -51,14 +51,14 @@ def _media_fields(payload: dict) -> dict:
 
 
 def normalize_payload(payload: dict) -> dict | None:
-    """Accept new and reopened issues from current and legacy Seerr templates."""
+    """Accept open reports and requested quality replies from current and legacy templates."""
     notice = str(payload.get("notification_type", "")).strip().upper()
-    if notice and notice not in ("ISSUE_CREATED", "ISSUE_REOPENED"):
+    if notice and notice not in ("ISSUE_CREATED", "ISSUE_REOPENED", "ISSUE_COMMENT"):
         return None
 
     # Older templates only include the event description.
     event = str(payload.get("event", "")).strip().lower()
-    if event.startswith("new comment on ") or event.endswith("issue resolved"):
+    if event.endswith("issue resolved"):
         return None
 
     for name in ("issue", "media", "comment"):
@@ -74,6 +74,10 @@ def normalize_payload(payload: dict) -> dict | None:
     comment = payload.get("comment") or {}
     if not isinstance(comment.get("comment_message", ""), str):
         return None
+    if notice == "ISSUE_COMMENT" or event.startswith("new comment on "):
+        if not handlers.is_quality_reply(issue_id, comment.get("comment_message", "")):
+            return None
+        payload = {**payload, "notification_type": "ISSUE_COMMENT"}
     if not issue and not notice:
         return payload
 
@@ -85,16 +89,22 @@ def normalize_payload(payload: dict) -> dict | None:
     return {**payload, "image": image, "issue": issue, "media": _media_fields(payload)}
 
 
-def _external_id(media: dict, instance: int, comment: str) -> int | None:
-    """Use the local ID for the reported copy, including shared 4K instances."""
+def _external_id(media: dict, instance: int, comment: str, quality: str | None) -> int | None:
+    """Look up a local ID only in the library that issued it."""
     standard = handlers._as_instance_index(media.get("serviceId"))
     ultra_hd = handlers._as_instance_index(media.get("serviceId4k"))
-    use_4k = instance == ultra_hd
-    if use_4k and instance == standard:
-        use_4k = handlers._quality_hint_from_text(comment) == "4k"
+    regular_id = parse_id(media.get("externalServiceId"))
+    ultra_id = parse_id(media.get("externalServiceId4k"))
+    if standard != ultra_hd:
+        return ultra_id if instance == ultra_hd else regular_id
 
-    field = "externalServiceId4k" if use_4k else "externalServiceId"
-    return parse_id(media.get(field))
+    # A single server may have both fields populated or no Seerr ID at all.
+    selected = handlers._quality_hint_from_text(comment) or quality
+    if selected:
+        return ultra_id if selected == "4k" else regular_id
+    if regular_id and ultra_id and regular_id != ultra_id:
+        return None
+    return regular_id or ultra_id
 
 
 async def enrich_issue(issue: dict) -> dict:
@@ -114,12 +124,6 @@ async def enrich_issue(issue: dict) -> dict:
     if parse_id(media.get(field)):
         return issue
 
-    # An invalid service index must not fall back to instance zero.
-    for name in ("serviceId", "serviceId4k"):
-        index = media.get(name)
-        if index is not None and not re.fullmatch(r"[0-9]{1,9}", str(index)):
-            return issue
-
     comment = context["last_human_comment"]
     instance, ambiguous = handlers._resolve_instance_for_action(media, comment)
     if ambiguous or instance is None:
@@ -129,7 +133,7 @@ async def enrich_issue(issue: dict) -> dict:
     if not library or not library.headers:
         return issue
 
-    local_id = _external_id(media, instance, comment)
+    local_id = _external_id(media, instance, comment, library.quality)
     if not local_id:
         return issue
 

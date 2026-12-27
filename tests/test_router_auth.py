@@ -1,11 +1,14 @@
 """Auth on the webhook endpoints — the header check is the only auth on
 /webhook/sonarr, so prove it actually gates the route."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.config import cfg
+from app.services.arr_instances import ArrInstance
 from app.webhooks import handlers
 from app.webhooks.router import router
 
@@ -57,3 +60,50 @@ def test_no_header_configured_is_open(client, monkeypatch):
     monkeypatch.setattr(cfg, "WEBHOOK_HEADER_VALUE", None)
     r = client.post("/webhook/sonarr", json=TEST_EVENT)
     assert r.status_code == 200
+
+
+@pytest.mark.parametrize("service", ["sonarr", "radarr"])
+def test_indexed_callbacks_require_credentials_and_an_enabled_instance(client, monkeypatch, service):
+    manager = handlers.S if service == "sonarr" else handlers.R
+    handler = AsyncMock(return_value={"ok": True})
+    monkeypatch.setattr(f"app.webhooks.router.handle_{service}_import", handler)
+    monkeypatch.setattr(cfg, "WEB_UI_ENABLED", False)
+    monkeypatch.setattr(cfg, "WEBHOOK_HEADER_NAME", "Authorization")
+    monkeypatch.setattr(cfg, "WEBHOOK_HEADER_VALUE", "s3cret")
+    headers = {"Authorization": "s3cret"}
+    instances = {
+        0: ArrInstance(0, "", {}, 60),
+        3: ArrInstance(3, "https://hd/api/v3", {"X-Api-Key": "hd"}, 60),
+        9: ArrInstance(9, "https://uhd/api/v3", {"X-Api-Key": "uhd"}, 60),
+    }
+    monkeypatch.setattr(manager, "_INSTANCES", instances)
+    path = f"/webhook/{service}"
+    body = {"eventType": "Download"}
+
+    assert client.post(path + "/9", json=body).status_code == 401
+    assert client.post(path, json=body, headers=headers).status_code == 409
+    for suffix in ("/0", "/4", "/-1", "/bad"):
+        assert client.post(path + suffix, json=body, headers=headers).status_code == 404
+    handler.assert_not_awaited()
+
+    assert client.post(path + "/9", json=body, headers=headers).status_code == 200
+    handler.assert_awaited_once_with(body, instance=9)
+
+    # An empty primary slot does not prevent the sole enabled server using its old URL.
+    del instances[9]
+    assert client.post(path, json=body, headers=headers).status_code == 200
+    handler.assert_awaited_with(body, instance=3)
+
+
+@pytest.mark.parametrize("service", ["sonarr", "radarr"])
+def test_numbered_test_callback_during_setup(client, monkeypatch, service):
+    monkeypatch.setattr(cfg, "WEB_UI_ENABLED", True)
+    monkeypatch.setattr(cfg, "WEBHOOK_HEADER_NAME", "Authorization")
+    monkeypatch.setattr(cfg, "WEBHOOK_HEADER_VALUE", "s3cret")
+    record = AsyncMock()
+    monkeypatch.setattr("app.webhooks.router._record", record)
+    path = f"/webhook/{service}/17"
+    assert client.post(path, json=TEST_EVENT).status_code == 401
+    response = client.post(path, json=TEST_EVENT, headers={"Authorization": "s3cret"})
+    assert response.status_code == 200 and response.json()["ok"]
+    record.assert_not_awaited()
