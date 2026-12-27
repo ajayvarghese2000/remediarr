@@ -5,8 +5,10 @@ import logging
 from typing import Any, Dict, Optional, Tuple, List
 
 from app.services.jellyseerr import (
-    jelly_fetch_issue, jelly_last_human_comment, jelly_comment, jelly_close, is_our_comment
+    jelly_fetch_issue, jelly_last_human_comment, jelly_comment, jelly_close, is_our_comment,
+    _extract_issue_context,
 )
+from app.webhooks import episode_groups
 from app.services import radarr as R
 from app.services import sonarr as S
 from app.services import bazarr as B
@@ -19,11 +21,15 @@ log = logging.getLogger("remediarr")
 
 class AllSeasonsAmbiguousError(ValueError):
     """Issue targets 'All Seasons' and we cannot safely pick one season
-    (season_count=0: nothing has files; season_count>1: too destructive)."""
-    def __init__(self, season_count: int, title: str):
+    None requires the user to choose a season. Zero means no files are present.
+    A count above one is too broad for automatic remediation.
+    """
+    def __init__(self, season_count: Optional[int], title: str):
         self.season_count = season_count
         self.title = title
-        if season_count == 0:
+        if season_count is None:
+            reason = "please report a specific season or episode"
+        elif season_count == 0:
             reason = "no seasons have files — nothing to remediate"
         else:
             reason = f"{season_count} seasons have files — too destructive"
@@ -199,6 +205,16 @@ def _bucket_from_issue_type(issue: Dict[str, Any]) -> Optional[str]:
         return _ISSUE_TYPE_INT_TO_BUCKET[iv]
     return None
 
+
+def match_issue(issue_id: int, issue: dict, message: str, media_type: Optional[str]) -> Optional[str]:
+    """Use one matcher for both the review preview and the executing handler."""
+    bucket = _bucket_from_issue_type(issue) if cfg.ISSUE_TYPE_AS_BUCKET else _bucket_for(message, media_type)
+    # A quality-only reply can complete a previous report without repeating its keywords.
+    if not bucket and _quality_hint_from_text(message):
+        bucket = _PENDING_INSTANCE_CLARIFICATION.get(issue_id, {}).get("bucket")
+    return bucket
+
+
 def _to_int_or_none(val) -> Optional[int]:
     try:
         if isinstance(val, bool):
@@ -302,32 +318,6 @@ def _bump_cooldown(issue_id: int) -> None:
 
 _ALL_EPISODES_SENTINELS = {"all episodes", "all", "0", ""}
 
-def _parse_episode_list_from_text(text: str, known_season: Optional[int] = None) -> List[int]:
-    """Extract specific episode numbers from free text.
-    Handles: 'episodes 3,4,5,6,22', 'ep 3-6 and 22', 'eps 3, 4, 5'.
-    Returns sorted deduplicated list, or [] if nothing specific found.
-    """
-    if not text:
-        return []
-    episodes: set = set()
-    # Match after episode/ep/eps keyword
-    for m in re.finditer(r'\bep(?:isodes?|s)?\s+([\d,\s\-\–]+(?:and\s+[\d,\s\-\–]+)*)', text, re.IGNORECASE):
-        block = m.group(1)
-        # Expand ranges like 3-6
-        for rng in re.finditer(r'(\d+)\s*[-\–]\s*(\d+)', block):
-            start, end = int(rng.group(1)), int(rng.group(2))
-            if start < end and (end - start) <= 50:
-                episodes.update(range(start, end + 1))
-        # Individual numbers
-        for n in re.finditer(r'\d+', block):
-            val = int(n.group())
-            if 1 <= val <= 999:
-                episodes.add(val)
-    if known_season is not None:
-        episodes.discard(known_season)
-    return sorted(episodes)
-
-
 def _is_all_episodes(value: Any) -> bool:
     if value is None:
         return True
@@ -364,6 +354,10 @@ _PENDING_IMPORTS: Dict[Tuple[int, int, int], Dict[str, Any]] = {}
 # dead-ending as "no actionable keywords". In-memory/best-effort like
 # _PENDING_IMPORTS: cleared on restart, issue simply stays open (fail-safe).
 _PENDING_INSTANCE_CLARIFICATION: Dict[int, Dict[str, Any]] = {}
+
+def has_pending_imports() -> bool:
+    return bool(_PENDING_IMPORTS or _PENDING_MOVIE_IMPORTS)
+
 
 def _register_pending_import(series_id: int, season: int, episode: int,
                              issue_id: int, title: str) -> bool:
@@ -482,8 +476,9 @@ async def _tv_episode_from_payload(payload: Dict[str, Any], instance: int = 0) -
     episode = None
     all_episodes_in_season = False
 
-    # Check if episode field explicitly signals "all episodes"
-    raw_episode = issue.get("problemEpisode") or issue.get("affected_episode") or issue.get("affectedEpisode")
+    # Preserve an explicit zero. A missing issue field may still be supplied
+    # by Seerr's notification extras as media.episodeNumber.
+    raw_episode = next((v for v in episode_candidates if v is not None), None)
     if _is_all_episodes(raw_episode):
         all_episodes_in_season = True
 
@@ -554,6 +549,12 @@ async def _tv_episode_from_payload(payload: Dict[str, Any], instance: int = 0) -
     series = await S.get_series_by_tvdb(int(tvdb_id), instance=instance)
     if not series:
         raise ValueError("Series not found in Sonarr")
+
+    # Require explicit scopes for UI reports, confirmed replacements and search-only mode.
+    # Do not turn a whole-show report into a season job based on current files.
+    if ((cfg.WEB_UI_TOKEN or cfg.CONFIRM_REPLACEMENT_IMPORT or cfg.SEARCH_ONLY) and season in (None, 0)
+            and (all_episodes_in_season or episode is None)):
+        raise AllSeasonsAmbiguousError(None, series.get("title") or f"Series {series['id']}")
 
     # --- "All Seasons" sentinel (problemSeason=0) ---
     # The reporter sends season=0 both when the user picks "All Seasons" AND
@@ -631,7 +632,7 @@ async def _handle_subtitle_with_bazarr(issue_id: int, media_type: str, media_id:
                 msg = f"{title}: searched for new subtitles using Bazarr"
                 if COMMENT_ON_ACTION:
                     await jelly_comment(issue_id, f"{PREFIX} {msg}")
-                await notify(f"Remediarr - Movie Subtitles", msg)
+                await notify("Remediarr - Movie Subtitles", msg)
                 return True
                 
         elif media_type == "tv":
@@ -646,10 +647,11 @@ async def _handle_subtitle_with_bazarr(issue_id: int, media_type: str, media_id:
             # For now, trigger a general subtitle search for the series
             success = await B.trigger_wanted_search("series")
             if success:
-                msg = f"{title} S{season:02d}E{episode:02d}: searched for new subtitles using Bazarr"
+                scope = f"S{season:02d}" if episode is None else f"S{season:02d}E{episode:02d}"
+                msg = f"{title} {scope}: searched for new subtitles using Bazarr"
                 if COMMENT_ON_ACTION:
                     await jelly_comment(issue_id, f"{PREFIX} {msg}")
-                await notify(f"Remediarr - TV Subtitles", msg)
+                await notify("Remediarr - TV Subtitles", msg)
                 return True
                 
     except Exception as e:
@@ -680,6 +682,15 @@ async def _blocklist_episodes(series_id: int, episode_ids: List[int], instance: 
         log.info("Blocklisted %s release(s) for series %s episodes %s", blocked, series_id, episode_ids)
     except Exception as e:
         log.warning("Blocklist failed for series %s episodes %s: %s", series_id, episode_ids, e)
+
+
+async def _acknowledge_search(issue_id: int, label: str) -> None:
+    message = f"{label}: requested a search. Remediarr kept the current files."
+    if COMMENT_ON_ACTION:
+        await jelly_comment(issue_id, f"{PREFIX} {message}")
+    if CLOSE_ISSUES:
+        await jelly_close(issue_id)
+    await notify("Remediarr - Search", message)
 
 
 async def _handle_movie(issue_id: int, movie: Dict[str, Any], bucket: str, instance: int = 0) -> None:
@@ -725,6 +736,9 @@ async def _handle_movie(issue_id: int, movie: Dict[str, Any], bucket: str, insta
         await notify("Remediarr - Movie", f"{title}: re-download started; awaiting import")
         return
 
+    if bucket == "other":
+        return await _acknowledge_search(issue_id, title)
+
     # Default: comment success + close at search time.
     msg = MSG_MOVIE_SUCCESS.format(title=title)
     if COMMENT_ON_ACTION:
@@ -735,9 +749,66 @@ async def _handle_movie(issue_id: int, movie: Dict[str, Any], bucket: str, insta
 
     await notify("Remediarr - Movie", f"{title}: fixed")
 
-async def _handle_tv_specific_episodes(issue_id: int, series: Dict[str, Any], season: int, episodes: List[int], bucket: str, instance: int = 0) -> None:
+async def _confirm_tv_group(issue_id: int, series: Dict[str, Any], season: int,
+                            episodes: Optional[List[int]], instance: int) -> bool:
+    """Register one issue against all selected episode keys before launching a search."""
     series_id = series["id"]
     title = series.get("title") or f"Series {series_id}"
+    rows = await S.list_episodes(series_id, instance=instance)
+    targets = episode_groups.select_targets(series_id, season, episodes, rows, _PENDING_IMPORTS)
+    if not targets:
+        if COMMENT_ON_ACTION:
+            await jelly_comment(issue_id, f"{PREFIX} Check the reported episodes in Sonarr. No files changed.")
+        return False
+
+    # Share in-flight replacements with overlapping reports. A partial overlap
+    # uses one EpisodeSearch for the remaining IDs, never a second SeasonSearch.
+    fresh = []
+    for key, episode_id in targets.items():
+        if _register_pending_import(*key, issue_id, title):
+            fresh.append(episode_id)
+    try:
+        if fresh:
+            await _blocklist_episodes(series_id, fresh, instance=instance)
+            await S.delete_episodefiles(series_id, fresh, instance=instance)
+            if episodes is None and len(fresh) == len(targets):
+                await S.trigger_season_search(series_id, season, instance=instance)
+            else:
+                await S.trigger_episode_search(fresh, instance=instance)
+    except (Exception, asyncio.CancelledError):
+        # Do not consume an unrelated future import after a failed search.
+        episode_groups.withdraw(_PENDING_IMPORTS, targets, issue_id)
+        raise
+
+    noun = "episode" if len(targets) == 1 else "episodes"
+    message = f"{title} S{season:02d}: waiting for Sonarr to import {len(targets)} {noun}."
+    if COMMENT_ON_ACTION:
+        await jelly_comment(issue_id, f"{PREFIX} {message}")
+    await notify("Remediarr - TV", message)
+    return True
+
+
+async def _tv_subtitles(issue_id: int, series: Dict[str, Any], season: int,
+                        episode: Optional[int] = None) -> bool:
+    """A successful Bazarr search has no episode import to await."""
+    tvdb_id = series.get("tvdbId")
+    title = series.get("title") or f"Series {series['id']}"
+    if not tvdb_id or not await _handle_subtitle_with_bazarr(issue_id, "tv", tvdb_id, title, season, episode):
+        return False
+    if CLOSE_ISSUES:
+        await jelly_close(issue_id)
+    return True
+
+
+async def _handle_tv_specific_episodes(issue_id: int, series: Dict[str, Any], season: int,
+                                       episodes: List[int], bucket: str, instance: int = 0) -> bool:
+    series_id = series["id"]
+    title = series.get("title") or f"Series {series_id}"
+
+    if cfg.CONFIRM_REPLACEMENT_IMPORT and bucket != "other":
+        if bucket == "subtitle" and await _tv_subtitles(issue_id, series, season):
+            return True
+        return await _confirm_tv_group(issue_id, series, season, episodes, instance)
 
     all_episode_ids: List[int] = []
     handled_eps: List[Tuple[int, List[int]]] = []
@@ -752,7 +823,7 @@ async def _handle_tv_specific_episodes(issue_id: int, series: Dict[str, Any], se
 
     if not handled_eps:
         log.info("No matching episode files found in Sonarr for S%02d eps %s", season, episodes)
-        return
+        return False
 
     if bucket in ("audio", "video", "subtitle", "wrong"):
         # Blocklist all reported episodes in ONE pass before deleting: episodes from
@@ -774,29 +845,28 @@ async def _handle_tv_specific_episodes(issue_id: int, series: Dict[str, Any], se
     await S.trigger_episode_search(all_episode_ids, instance=instance)
 
     ep_list = ", ".join(f"E{e:02d}" for e, _ in handled_eps)
+    if bucket == "other":
+        await _acknowledge_search(issue_id, f"{title} S{season:02d} ({ep_list})")
+        return True
     msg = f"{title} S{season:02d} ({ep_list}): replaced files; new downloads grabbed. Closing this issue. If anything's still off, comment and I'll take another pass."
     if COMMENT_ON_ACTION:
         await jelly_comment(issue_id, f"{PREFIX} {msg}")
     if CLOSE_ISSUES:
         closed = await jelly_close(issue_id)
         log.info("Issue %s close attempt: %s", issue_id, "success" if closed else "failed")
-    await notify(f"Remediarr - TV", f"{title} S{season:02d} {ep_list}: fixed")
+    await notify("Remediarr - TV", f"{title} S{season:02d} {ep_list}: fixed")
+    return True
 
 
-async def _handle_tv_season(issue_id: int, series: Dict[str, Any], season: int, bucket: str, instance: int = 0) -> None:
+async def _handle_tv_season(issue_id: int, series: Dict[str, Any], season: int,
+                            bucket: str, instance: int = 0) -> bool:
     series_id = series["id"]
     title = series.get("title") or f"Series {series_id}"
 
-    if bucket == "subtitle":
-        tvdb_id = series.get("tvdbId")
-        if tvdb_id and _is_bazarr_enabled():
-            bazarr_handled = await _handle_subtitle_with_bazarr(issue_id, "tv", tvdb_id, title, season, None)
-            if bazarr_handled:
-                if CLOSE_ISSUES:
-                    closed = await jelly_close(issue_id)
-                    log.info("Issue %s close attempt: %s", issue_id, "success" if closed else "failed")
-                return
-        log.info("Falling back to traditional subtitle handling for series %s season %s", series_id, season)
+    if bucket == "subtitle" and await _tv_subtitles(issue_id, series, season):
+        return True
+    if cfg.CONFIRM_REPLACEMENT_IMPORT and bucket != "other":
+        return await _confirm_tv_group(issue_id, series, season, None, instance)
 
     if bucket in ("audio", "video", "subtitle", "wrong"):
         all_ids = await S.get_all_episode_ids_for_season(series_id, season, instance=instance)
@@ -807,6 +877,9 @@ async def _handle_tv_season(issue_id: int, series: Dict[str, Any], season: int, 
     await S.trigger_season_search(series_id, season, instance=instance)
     log.info("Triggered SeasonSearch for series %s season %s", series_id, season)
 
+    if bucket == "other":
+        await _acknowledge_search(issue_id, f"{title} Season {season:02d}")
+        return True
     msg = f"{title} Season {season:02d}: replaced files; new downloads grabbed. Closing this issue. If anything's still off, comment and I'll take another pass."
     if COMMENT_ON_ACTION:
         await jelly_comment(issue_id, f"{PREFIX} {msg}")
@@ -814,29 +887,17 @@ async def _handle_tv_season(issue_id: int, series: Dict[str, Any], season: int, 
         closed = await jelly_close(issue_id)
         log.info("Issue %s close attempt: %s", issue_id, "success" if closed else "failed")
 
-    await notify(f"Remediarr - TV Season", f"{title} Season {season}: fixed")
+    await notify("Remediarr - TV Season", f"{title} Season {season}: fixed")
+    return True
 
 
 async def _handle_tv(issue_id: int, series: Dict[str, Any], season: int, episode: int, episode_ids: List[int], bucket: str, instance: int = 0) -> None:
     series_id = series["id"]
     title = series.get("title") or f"Series {series_id}"
     
-    # Handle subtitle issues with Bazarr if enabled and configured
-    if bucket == "subtitle":
-        # For TV shows, we need the TVDB ID to find the series in Bazarr
-        tvdb_id = series.get("tvdbId")
-        if tvdb_id:
-            bazarr_handled = await _handle_subtitle_with_bazarr(issue_id, "tv", tvdb_id, title, season, episode)
-            if bazarr_handled:
-                # Close issue if Bazarr handled it successfully
-                if CLOSE_ISSUES:
-                    closed = await jelly_close(issue_id)
-                    log.info("Issue %s close attempt: %s", issue_id, "success" if closed else "failed")
-                return
-        
-        # Fall back to traditional approach if Bazarr not available or failed
-        log.info("Falling back to traditional subtitle handling for series %s", series_id)
-    
+    if bucket == "subtitle" and await _tv_subtitles(issue_id, series, season, episode):
+        return
+
     # Confirm-import mode applies only to the replace buckets (audio/video/subtitle):
     # an "other"/search-only bucket replaces nothing, so there's no import to await
     # and it falls through to the normal comment+close below. NB Bazarr-handled
@@ -866,8 +927,11 @@ async def _handle_tv(issue_id: int, series: Dict[str, Any], season: int, episode
         if COMMENT_ON_ACTION:
             msg = MSG_TV_SEARCHING.format(title=title, season=season, episode=episode)
             await jelly_comment(issue_id, f"{PREFIX} {msg}")
-        await notify(f"Remediarr - TV", f"{title} S{season:02d}E{episode:02d}: re-download started; awaiting import")
+        await notify("Remediarr - TV", f"{title} S{season:02d}E{episode:02d}: re-download started; awaiting import")
         return
+
+    if bucket == "other":
+        return await _acknowledge_search(issue_id, f"{title} S{season:02d}E{episode:02d}")
 
     # Default: comment success + close at search time.
     msg = MSG_TV_SUCCESS.format(title=title, season=season, episode=episode)
@@ -877,7 +941,7 @@ async def _handle_tv(issue_id: int, series: Dict[str, Any], season: int, episode
         closed = await jelly_close(issue_id)
         log.info("Issue %s close attempt: %s", issue_id, "success" if closed else "failed")
 
-    await notify(f"Remediarr - TV", f"{title} S{season:02d}E{episode:02d}: fixed")
+    await notify("Remediarr - TV", f"{title} S{season:02d}E{episode:02d}: fixed")
 
 async def handle_sonarr_import(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Sonarr "On Import" webhook entry (POST /webhook/sonarr).
@@ -891,7 +955,7 @@ async def handle_sonarr_import(payload: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": True, "detail": "ignored: not an import event"}
 
     handled = 0
-    for key in keys:
+    for key in dict.fromkeys(keys):
         # Claim the entry atomically (pop) so a duplicate webhook — Sonarr fires
         # both "On Import" and "On Import Complete" for the same file — sees None
         # and no-ops instead of double-closing.
@@ -900,8 +964,13 @@ async def handle_sonarr_import(payload: Dict[str, Any]) -> Dict[str, Any]:
             continue
         _, season, episode = key
         title = pending["title"]
-        issue_ids = sorted(pending["issue_ids"])
-        log.info("Sonarr import confirms %d issue(s) for %s S%02dE%02d — finalizing",
+        # Complete a grouped issue only on its last outstanding episode.
+        # Single-episode issues sharing this file still finish immediately.
+        issue_ids = episode_groups.completed(_PENDING_IMPORTS, pending["issue_ids"])
+        if not issue_ids:
+            handled += 1
+            continue
+        log.info("Sonarr import confirms %d issue(s) for %s S%02dE%02d, finalizing",
                  len(issue_ids), title, season, episode)
         # Finalize each issue independently: a Seerr error on one (jelly_comment
         # raises on 4xx/5xx) must not drop the others or abort sibling keys. Only
@@ -915,15 +984,18 @@ async def handle_sonarr_import(payload: Dict[str, Any]) -> Dict[str, Any]:
                     await jelly_comment(issue_id, f"{PREFIX} {msg}")
                 if CLOSE_ISSUES:
                     closed = await jelly_close(issue_id)
+                    if not closed:
+                        failed.add(issue_id)
                     log.info("Issue %s close attempt: %s", issue_id, "success" if closed else "failed")
             except Exception as e:
                 log.warning("Finalize failed for issue %s (%s S%02dE%02d); re-arming: %s",
                             issue_id, title, season, episode, e)
                 failed.add(issue_id)
         if failed:
-            _PENDING_IMPORTS[key] = {"issue_ids": failed, "title": title}
+            entry = _PENDING_IMPORTS.setdefault(key, {"issue_ids": set(), "title": title})
+            entry["issue_ids"].update(failed)
         if len(failed) < len(issue_ids):
-            await notify(f"Remediarr - TV", f"{title} S{season:02d}E{episode:02d}: replacement imported")
+            await notify("Remediarr - TV", f"{title} S{season:02d}E{episode:02d}: replacement imported")
             handled += 1
 
     if handled:
@@ -969,8 +1041,9 @@ async def handle_radarr_import(payload: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": True, "detail": "import handled"}
     return {"ok": True, "detail": "ignored: all finalizations failed; re-armed"}
 
-async def handle_jellyseerr(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Main webhook entry. We always fetch the issue to normalize fields."""
+async def handle_jellyseerr(payload: Dict[str, Any], *,
+                           verified_issue: Optional[dict] = None) -> Dict[str, Any]:
+    """Allow the web reviewer to pin both the target and comment to its verified Seerr response."""
     # Issue id (from payload or fail)
     raw_issue = (payload.get("issue") or {})
     issue_id = raw_issue.get("issue_id") or payload.get("issue_id")
@@ -991,7 +1064,7 @@ async def handle_jellyseerr(payload: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": True, "detail": "ignored: issue already resolved"}
 
     # Fetch the full issue details and merge with payload
-    issue = await jelly_fetch_issue(issue_id)
+    issue = verified_issue if verified_issue is not None else await jelly_fetch_issue(issue_id)
     
     # Create enriched payload with both original payload and fetched issue data
     enriched_payload = {
@@ -1000,6 +1073,13 @@ async def handle_jellyseerr(payload: Dict[str, Any]) -> Dict[str, Any]:
         "media": {**(payload.get("media") or {}), **(issue.get("media") or {})},
     }
     
+    # Restrict standalone webhooks too. Without an explicit filter, older
+    # Seerr payloads that omit issueType remain valid for keyword matching.
+    allowed_types = {n.strip() for n in cfg.ISSUE_TYPES.split(",")}
+    restricted = allowed_types != {"1", "2", "3", "4"}
+    if restricted and str(issue.get("issueType")) not in allowed_types:
+        return {"ok": True, "detail": "ignored: issue type disabled"}
+
     # Extract canonical context from enriched data
     media = enriched_payload.get("media") or {}
     media_type = (media.get("mediaType") or media.get("type") or "").lower()
@@ -1009,7 +1089,10 @@ async def handle_jellyseerr(payload: Dict[str, Any]) -> Dict[str, Any]:
     log.info("Issue context: media_type=%s, tmdb=%s, tvdb=%s", media_type, tmdb, tvdb)
 
     # Last human comment & bucket
-    last = await jelly_last_human_comment(issue_id)
+    if verified_issue is None:
+        last = await jelly_last_human_comment(issue_id)
+    else:
+        last = _extract_issue_context(verified_issue)["last_human_comment"]
     log.info("Jellyseerr: last human comment on issue %s: %r", issue_id, last)
     
     # Skip if our own comment (prevent loops)
@@ -1023,22 +1106,10 @@ async def handle_jellyseerr(payload: Dict[str, Any]) -> Dict[str, Any]:
         log.info("Current comment is ours; skipping.")
         return {"ok": True, "detail": "ignored: processing our own comment"}
 
-    # Bucket: ISSUE_TYPE_AS_BUCKET => the Seerr issue TYPE drives the action and
-    # the comment is ignored; otherwise use the comment keyword scan (default).
-    if cfg.ISSUE_TYPE_AS_BUCKET:
-        bucket = _bucket_from_issue_type(enriched_payload.get("issue") or {})
-        log.info("Issue-type mode: issue_type -> bucket=%s", bucket)
-    else:
-        bucket = _bucket_for(last, media_type)
-        log.info("Keyword scan: %r -> bucket=%s", last, bucket)
-
-    # A reply that's only a quality clarification ("4k"/"standard") won't match
-    # any bucket keyword on its own in keyword-scan mode — reuse the bucket we
-    # remembered from when we originally asked, so the reply resumes the fix
-    # instead of dead-ending as "no actionable keywords".
-    if not bucket and issue_id in _PENDING_INSTANCE_CLARIFICATION and _quality_hint_from_text(last):
-        bucket = _PENDING_INSTANCE_CLARIFICATION[issue_id]["bucket"]
-        log.info("Issue %s: clarification reply resolves to remembered bucket=%s", issue_id, bucket)
+    # Prefer the authenticated type in reviewed or restricted deployments.
+    source = issue if verified_issue is not None or restricted else enriched_payload["issue"]
+    bucket = match_issue(issue_id, source, last, media_type)
+    log.info("Issue %s matched bucket %s", issue_id, bucket)
 
     # No bucket → coach the user if coaching is enabled
     if not bucket:
@@ -1092,6 +1163,11 @@ async def handle_jellyseerr(payload: Dict[str, Any]) -> Dict[str, Any]:
             await jelly_comment(issue_id, coach_msg)
         
         return {"ok": True, "detail": "ignored: no actionable keywords"}
+
+    # Apply after keyword/type matching, including a resumed 4K clarification.
+    # Search only bypasses both file replacement and Bazarr subtitle deletion.
+    if cfg.SEARCH_ONLY:
+        bucket = "other"
 
     # Multi-instance 4K ambiguity: confirmed against real Seerr data that a
     # title available on both a standard and 4K instance reports BOTH
@@ -1172,7 +1248,9 @@ async def handle_jellyseerr(payload: Dict[str, Any]) -> Dict[str, Any]:
         except AllSeasonsAmbiguousError as e:
             log.info("TV extraction skipped: %s", e)
             if COMMENT_ON_ACTION:
-                if e.season_count == 0:
+                if e.season_count is None:
+                    msg = f"{PREFIX} Please report a specific season or episode of '{e.title}'. No files changed."
+                elif e.season_count == 0:
                     msg = (
                         f"{PREFIX} All Seasons was reported for '{e.title}', but no "
                         f"episode files were found on disk — nothing to remediate. If "
@@ -1186,7 +1264,7 @@ async def handle_jellyseerr(payload: Dict[str, Any]) -> Dict[str, Any]:
                         f"Please file separate issues for specific seasons or episodes."
                     )
                 await jelly_comment(issue_id, msg)
-            if CLOSE_ISSUES:
+            if CLOSE_ISSUES and e.season_count is not None:
                 closed = await jelly_close(issue_id)
                 log.info("Issue %s close attempt: %s", issue_id, "success" if closed else "failed")
             return {"ok": True, "detail": f"ignored: {e}"}
@@ -1195,25 +1273,32 @@ async def handle_jellyseerr(payload: Dict[str, Any]) -> Dict[str, Any]:
             return {"ok": True, "detail": f"ignored: {str(e)}"}
 
         if episode == 0:
-            # Check issue description + comments for a specific episode list before nuking the whole season
+            # An explicit list in the report narrows a season-wide selection.
             text_to_scan = " ".join([
+                last,
                 str(enriched_payload.get("message") or ""),
                 str((enriched_payload.get("issue") or {}).get("message") or ""),
                 str((enriched_payload.get("comment") or {}).get("comment_message") or ""),
             ])
-            specific_eps = _parse_episode_list_from_text(text_to_scan, known_season=season)
+            try:
+                specific_eps = episode_groups.parse_episodes(text_to_scan, season)
+            except ValueError:
+                if COMMENT_ON_ACTION:
+                    await jelly_comment(issue_id, f"{PREFIX} Please check the season and episode numbers.")
+                return {"ok": True, "detail": "ignored: ambiguous episode list"}
 
             if specific_eps:
-                log.info("Found specific episodes in text for S%02d: %s — handling individually", season, specific_eps)
-                await _handle_tv_specific_episodes(issue_id, series, season, specific_eps, bucket, instance=instance)
-                _bump_cooldown(issue_id)
-                return {"ok": True, "detail": f"tv specific episodes handled: {bucket}"}
-
-            log.info("Processing TV series %s (%s) S%02d (all episodes) with bucket: %s",
-                     series_id, series.get("title"), season, bucket)
-            await _handle_tv_season(issue_id, series, season, bucket, instance=instance)
+                scope = "specific episodes"
+                handled = await _handle_tv_specific_episodes(
+                    issue_id, series, season, specific_eps, bucket, instance=instance
+                )
+            else:
+                scope = "season"
+                handled = await _handle_tv_season(issue_id, series, season, bucket, instance=instance)
+            if not handled:
+                return {"ok": True, "detail": "ignored: no matching episode group"}
             _bump_cooldown(issue_id)
-            return {"ok": True, "detail": f"tv season handled: {bucket}"}
+            return {"ok": True, "detail": f"tv {scope} handled: {bucket}"}
 
         episode_ids = await S.episode_ids_for(series_id, season, episode, instance=instance)
         if not episode_ids:

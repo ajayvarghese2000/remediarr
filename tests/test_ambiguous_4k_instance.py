@@ -6,7 +6,6 @@ reporter to clarify (via a comment reply) rather than guessing."""
 
 import asyncio
 
-import pytest
 
 from app.webhooks import handlers as H
 

@@ -6,7 +6,6 @@ because remediarr always queried instance 0's Radarr."""
 
 import asyncio
 
-import pytest
 
 from app.services import radarr as R
 from app.services.arr_instances import InstanceNotConfiguredError
