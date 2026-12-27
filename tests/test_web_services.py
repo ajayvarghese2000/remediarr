@@ -1,0 +1,123 @@
+import asyncio
+
+import httpx
+import pytest
+
+from app.web.services import probe, validate_url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "localhost:5055",
+        "ftp://sonarr",
+        "http://",
+        "http://bad host",
+        "http://host\n",
+        "http://user:secret@host",
+        "https://@host",
+        "http://host?key",
+        "http://host#",
+        "http://host:",
+        "http://host:0",
+        "http://host:65536",
+        "http://host:port",
+        "http://host\\@other",
+        "http://host..local",
+        "http://[::1]bad",
+        "http://[::1",
+        "http://256.0.0.1",
+        "http://%40host",
+    ],
+)
+def test_invalid_service_url(url):
+    with pytest.raises(ValueError):
+        validate_url(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:8989",
+        "https://nas.local/sonarr",
+        "http://[::1]:7878",
+        "http://10.0.0.1:6767",
+        "https://radarr_4k",
+    ],
+)
+def test_valid_service_url(url):
+    assert validate_url(url + "/") == url
+
+
+def _mock_http(monkeypatch, handler):
+    original = httpx.AsyncClient
+
+    def client(**kwargs):
+        assert kwargs["trust_env"] is False and kwargs["follow_redirects"] is False
+        return original(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+
+
+@pytest.mark.parametrize(
+    "service, path, payload, version",
+    [
+        ("seerr", "/api/v1/auth/me", {"id": 1, "email": "private"}, None),
+        ("radarr", "/api/v3/system/status", {"appName": "Radarr", "version": "6.0.2.1"}, "6.0.2.1"),
+        ("sonarr", "/api/v3/system/status", {"appName": "Sonarr", "version": "4.0.1.5"}, "4.0.1.5"),
+        ("bazarr", "/api/system/status", {"data": {"bazarr_version": "v1.5.6-beta.3"}}, "v1.5.6-beta.3"),
+    ],
+)
+def test_probe_service(monkeypatch, service, path, payload, version):
+    def handler(request):
+        assert request.method == "GET"
+        assert str(request.url) == "https://nas/base" + path
+        assert request.headers["X-Api-Key"] == "private"
+        return httpx.Response(200, json=payload)
+
+    _mock_http(monkeypatch, handler)
+    result = asyncio.run(probe(service, "https://nas/base/", "private"))
+    assert result["ok"] and result["ms"] >= 0 and result["version"] == version
+    assert "private" not in str(result)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        httpx.Response(401, text="private"),
+        httpx.Response(302, headers={"Location": "https://other"}),
+        httpx.Response(200, text="<html>private</html>"),
+        httpx.Response(200, json={"appName": "Radarr"}),
+        httpx.Response(200, json={"id": 1, "note": "x" * 262144}),
+        httpx.ConnectError("private"),
+        httpx.ReadTimeout("private"),
+    ],
+)
+def test_bad_response_does_not_leak_secrets(monkeypatch, reply):
+    def handler(request):
+        assert request.url.host == "nas"
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    _mock_http(monkeypatch, handler)
+    result = asyncio.run(probe("seerr", "https://nas", "private"))
+    assert not result["ok"] and "private" not in str(result)
+
+
+def test_never_return_echoed_key_as_version(monkeypatch):
+    def handler(request):
+        version = "1.2.3-" + request.headers["X-Api-Key"]
+        return httpx.Response(200, json={"appName": "Radarr", "version": version})
+
+    _mock_http(monkeypatch, handler)
+    result = asyncio.run(probe("radarr", "https://nas", "private"))
+    assert result["version"] is None and "private" not in str(result)
+
+
+def test_service_mismatch(monkeypatch):
+    def handler(request):
+        return httpx.Response(200, json={"appName": "Sonarr", "version": "4.0.0"})
+
+    _mock_http(monkeypatch, handler)
+    assert not asyncio.run(probe("radarr", "https://nas", "private"))["ok"]

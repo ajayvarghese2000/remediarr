@@ -2,14 +2,45 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+from collections.abc import Awaitable, Callable
 
-from fastapi import APIRouter, Header, Request, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
 
 from app.config import cfg
 from app.logging import log
-from app.webhooks.handlers import handle_jellyseerr, handle_sonarr_import, handle_radarr_import
+from app.webhooks.handlers import (
+    handle_jellyseerr,
+    handle_radarr_import,
+    handle_sonarr_import,
+)
+from app.webhooks.seerr_payload import normalize_payload
 
 router = APIRouter()
+
+
+async def _payload(req: Request) -> dict | None:
+    """Ignore test notifications after authentication, before checking setup."""
+    try:
+        body = await req.json()
+    except ValueError:
+        raise HTTPException(400, "Invalid webhook JSON.") from None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Expected a webhook object.")
+    if body.get("eventType") == "Test":
+        return None
+    return body
+
+
+async def _record(service: str, payload: dict):
+    from app.web import activity, settings
+    from app.web.runtime import lock
+
+    async with lock:
+        if not settings.ready():
+            raise HTTPException(503, "Connect Seerr and Radarr or Sonarr first.")
+        if service == "seerr":
+            return await activity.receive(payload, cfg.WEB_UI_REVIEW)
+        return await activity.imported(service, payload)
 
 
 def _eq(a: str, b: str) -> bool:
@@ -46,14 +77,14 @@ def _verify_header(req: Request) -> None:
 
     got = req.headers.get(name, "").strip()
     if not _eq(got, value):
-        log.warning("Webhook auth failed: header %s mismatch (got=%r)", name, got)
+        log.warning("Webhook auth failed: header %s mismatch", name)
         raise HTTPException(status_code=401, detail="Header check failed")
 
 
 @router.post("/webhook/jellyseerr")
 async def jellyseerr_webhook(
     req: Request,
-    x_jellyseerr_signature: str | None = Header(default=None, convert_underscores=False),
+    x_jellyseerr_signature: str | None = Header(default=None),
 ):
     raw = await req.body()
 
@@ -61,28 +92,31 @@ async def jellyseerr_webhook(
     _verify_header(req)
     _verify_shared_secret(raw, x_jellyseerr_signature)
 
-    payload = await req.json()
+    body = await _payload(req)
+    payload = normalize_payload(body) if body is not None else None
+    if payload is None:
+        return {"ok": True, "detail": "ignored: not an open issue notification"}
+    if cfg.WEB_UI_TOKEN:
+        return await _record("seerr", payload)
     return await handle_jellyseerr(payload)
+
+
+async def _import_webhook(req: Request, service: str, handler: Callable[[dict], Awaitable[dict]]) -> dict:
+    # Sonarr and Radarr only support the shared header.
+    _verify_header(req)
+    payload = await _payload(req)
+    if payload is None:
+        return {"ok": True, "detail": "ignored: test notification"}
+    if cfg.WEB_UI_TOKEN:
+        return await _record(service, payload)
+    return await handler(payload)
 
 
 @router.post("/webhook/sonarr")
 async def sonarr_webhook(req: Request):
-    # Sonarr's "On Import" Connect webhook. Used only when CONFIRM_REPLACEMENT_IMPORT
-    # is on: it confirms a previously-armed issue's replacement actually imported,
-    # then the handler closes the Seerr issue. Authenticated with the same custom
-    # header as the Jellyseerr webhook (Sonarr Connect supports custom headers but
-    # not the HMAC signature, so only the header check applies here).
-    _verify_header(req)
-    payload = await req.json()
-    return await handle_sonarr_import(payload)
+    return await _import_webhook(req, "sonarr", handle_sonarr_import)
 
 
 @router.post("/webhook/radarr")
 async def radarr_webhook(req: Request):
-    # Radarr "On Import" Connect webhook. Used only when CONFIRM_REPLACEMENT_IMPORT
-    # is on: confirms a previously-armed movie issue's replacement actually imported,
-    # then closes the Seerr issue. Authenticated with the same custom header as the
-    # other webhooks (Radarr Connect supports custom headers but not HMAC signatures).
-    _verify_header(req)
-    payload = await req.json()
-    return await handle_radarr_import(payload)
+    return await _import_webhook(req, "radarr", handle_radarr_import)

@@ -15,6 +15,15 @@ jobs:
       - run: pip install -r requirements.txt pytest
       - run: python -m pytest -q
 
+  web-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/web-ui.test.mjs
+
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -37,9 +46,6 @@ jobs:
       - name: vulture (dead code)
         run: vulture app tests vulture_whitelist.py --exclude "app/config.py"
 
-      # Catches AI-editor diff placeholders left in committed source (e.g.
-      # "...existing code..."), which silently break whatever function they
-      # land in.
-      - name: no leftover AI-editor placeholders
+      - name: Check for placeholders and merge conflicts
         run: |
           ! grep -rn --include="*.py" -E '\.\.\.\s*existing code|<<<<<<<|>>>>>>>|^=======$' app tests

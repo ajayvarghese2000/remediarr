@@ -12,3 +12,19 @@ radarr_webhook  # app/webhooks/router.py — FastAPI route
 _clean_pending  # tests/test_router_auth.py — pytest autouse fixture
 _stub_series  # tests/test_all_seasons_season0.py — pytest autouse fixture
 _fast_retries  # tests/test_health_multi_instance.py — pytest autouse fixture
+
+# FastAPI route decorators and middleware in app/web/router.py
+save_rules
+disable_service
+reconcile_imports
+dashboard
+ui_headers
+validation
+# Pydantic field validators and runtime mirrors of app/config.py
+model_config
+validate_issue_types
+validate_keywords
+check_url
+SEERR_CLOSE_ISSUES
+SEERR_COMMENT_ON_ACTION
+REMEDIARR_ISSUE_COOLDOWN_SEC
