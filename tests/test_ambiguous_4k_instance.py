@@ -29,6 +29,38 @@ def test_quality_hint_none_when_absent():
     assert H._quality_hint_from_text(None) is None
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("It's the non-4K one", "standard"),
+    ("non 4K", "standard"),
+    ("non4k", "standard"),
+    ("Non‑4K", "standard"),
+    ("non-4 k", "standard"),
+    ("HD copy", "standard"),
+    ("1080p/HD", "standard"),
+    ("Ultra   HD", "4k"),
+    ("Ultra-HD", "4k"),
+    ("4K (2160p)", "4k"),
+    ("HDMI glitch", None),
+    ("DTS-HD MA audio is broken", None),
+    ("No DTS HD audio on the 4K copy", "4k"),
+    ("24kHz audio", None),
+    ("UHD or 1080p", None),
+    ("HD and 4K", None),
+])
+def test_quality_hint_matches_complete_phrases(text, expected):
+    assert H._quality_hint_from_text(text) == expected
+
+
+def test_custom_quality_keywords(monkeypatch):
+    monkeypatch.setattr(H, "QUALITY_STANDARD_KEYWORDS", {"2k+", "hd", "cinema"})
+    monkeypatch.setattr(H, "QUALITY_4K_KEYWORDS", {"4k", "cinema"})
+
+    assert H._quality_hint_from_text("The 2K+ copy") == "standard"
+    assert H._quality_hint_from_text("cinema") is None
+    assert H._quality_hint_from_text("non-4K") is None
+    assert H._quality_hint_from_text("Ultra HD") is None
+
+
 def test_resolve_instance_for_action_unambiguous_falls_back():
     # Only one of serviceId/serviceId4k present — no ambiguity, normal resolution.
     instance, needs_clar = H._resolve_instance_for_action({"serviceId": 1}, "wrong movie")
@@ -80,7 +112,8 @@ def _stub_common(monkeypatch, media, last_comment):
     monkeypatch.setattr(H, "_bump_cooldown", lambda issue_id: None)
 
 
-def test_handle_jellyseerr_asks_for_clarification_when_ambiguous(monkeypatch):
+@pytest.mark.parametrize("report", ["Wrong Movie", "Wrong movie, 4K works but HD is broken"])
+def test_handle_jellyseerr_asks_for_clarification_when_ambiguous(monkeypatch, report):
     comments = []
 
     async def fake_comment(issue_id, text):
@@ -88,7 +121,7 @@ def test_handle_jellyseerr_asks_for_clarification_when_ambiguous(monkeypatch):
 
     monkeypatch.setattr(H, "jelly_comment", fake_comment)
     media = {"mediaType": "movie", "tmdbId": 555, "serviceId": 0, "serviceId4k": 2, "title": "Motor City"}
-    _stub_common(monkeypatch, media, "Wrong Movie")
+    _stub_common(monkeypatch, media, report)
 
     payload = {"issue": {"issue_id": 10}, "media": media}
     result = asyncio.run(H.handle_jellyseerr(payload))
@@ -99,7 +132,8 @@ def test_handle_jellyseerr_asks_for_clarification_when_ambiguous(monkeypatch):
     H._PENDING_INSTANCE_CLARIFICATION.clear()
 
 
-def test_handle_jellyseerr_resumes_after_clarification_reply(monkeypatch):
+@pytest.mark.parametrize("reply, expected_instance", [("4k", 2), ("the non-4K one", 0)])
+def test_handle_jellyseerr_resumes_after_clarification_reply(monkeypatch, reply, expected_instance):
     # Simulate keyword-scan mode: the reply ("4k") wouldn't match any bucket
     # keyword on its own — must reuse the bucket remembered from the first ask.
     monkeypatch.setattr(H.cfg, "ISSUE_TYPE_AS_BUCKET", False)
@@ -118,13 +152,13 @@ def test_handle_jellyseerr_resumes_after_clarification_reply(monkeypatch):
     monkeypatch.setattr(H, "_handle_movie", fake_handle_movie)
 
     media = {"mediaType": "movie", "tmdbId": 555, "serviceId": 0, "serviceId4k": 2, "title": "Motor City"}
-    _stub_common(monkeypatch, media, "4k")
+    _stub_common(monkeypatch, media, reply)
 
     payload = {"issue": {"issue_id": 11}, "media": media}
     result = asyncio.run(H.handle_jellyseerr(payload))
 
-    assert seen["instance"] == 2
-    assert seen["handled"] == ("video", 2)
+    assert seen["instance"] == expected_instance
+    assert seen["handled"] == ("video", expected_instance)
     assert result["detail"] == "movie handled: video"
     assert 11 not in H._PENDING_INSTANCE_CLARIFICATION
 

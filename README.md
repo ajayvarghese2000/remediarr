@@ -230,8 +230,8 @@ MOVIE_WRONG_KEYWORDS="wrong movie,incorrect movie,not the right movie"
 
 # Quality clarification keywords (only used when a title exists on both a
 # standard and 4K instance — see "Multiple Sonarr/Radarr Instances" above)
-QUALITY_4K_KEYWORDS="4k,4 k,uhd,2160p"
-QUALITY_STANDARD_KEYWORDS="1080p,1080,standard,regular,non-4k,non 4k,sd version,normal quality"
+QUALITY_4K_KEYWORDS="4k,4 k,uhd,ultra hd,ultra-hd,2160p"
+QUALITY_STANDARD_KEYWORDS="hd,1080p,1080,standard,regular,non-4k,non 4k,non4k,non-4 k,non 4 k,sd version,normal quality"
 ```
 
 ### Security Options
@@ -321,6 +321,7 @@ APPRISE_URLS="discord://webhook_id/webhook_token;slack://hook_url"
 **Issue left open asking "4k or standard?"**
 - The title exists on both a standard and 4K instance and the report doesn't say which one is broken — see [Multiple Sonarr/Radarr Instances](#multiple-sonarrradarr-instances) above
 - Reply on the issue with `4k` or `standard` (or a word from `QUALITY_4K_KEYWORDS`/`QUALITY_STANDARD_KEYWORDS`) and Remediarr picks up the fix from there
+- With the default keywords, `non-4K` and `HD` select the standard instance, whilst `Ultra HD` selects the 4K instance. If the report mentions both qualities, Remediarr waits for clarification.
 - Also deliberate, not a bug — same reasoning as the unconfigured-instance case above: Remediarr won't guess which copy to touch
 - If `SEERR_COMMENT_ON_ACTION=false`, Remediarr still won't guess, but it also won't post the clarifying question — the issue just stays open silently. Check the logs for "asking reporter to clarify" to see this happening, or reply with the quality keyword directly based on which instance you know is affected.
 
