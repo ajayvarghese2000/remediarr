@@ -71,6 +71,7 @@ class Settings(BaseSettings):
     WEB_UI_REVIEW: bool = False
     WEB_UI_PENDING_DAYS: int = Field(default=7, ge=1, le=90)
     SEARCH_ONLY: bool = False
+    MANUAL_OTHER: bool = False
     CLEANUP_QUEUE: bool = False
     ISSUE_TYPES: str = "1,2,3,4"
 
@@ -158,6 +159,7 @@ class Settings(BaseSettings):
 
     # ===== Cooldown =====
     REMEDIARR_ISSUE_COOLDOWN_SEC: int = 90
+    REMEDIARR_MEDIA_COOLDOWN_SEC: int = Field(default=1800, ge=0, le=86400)
 
     # ===== Startup Health Check Settings =====
     STARTUP_HEALTH_CHECK_RETRIES: int = 3

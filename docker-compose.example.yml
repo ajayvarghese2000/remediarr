@@ -1,7 +1,7 @@
 services:
   remediarr:
     # --- Use published image from GHCR (recommended) ---
-    image: ghcr.io/sbcrumb/remediarr:latest
+    image: ghcr.io/ajayvarghese2000/remediarr:latest
 
     # --- Or build locally from source (uncomment to use) ---
     # build:
@@ -18,6 +18,10 @@ services:
     # Expose the webhook port
     ports:
       - "8189:8189"
+
+    # Keep the administrator account and dashboard settings across upgrades.
+    volumes:
+      - remediarr-data:/app/data
 
     # Healthcheck for container status
     healthcheck:
@@ -41,6 +45,9 @@ services:
     # Saltbox label (optional)
     # labels:
     #   com.github.saltbox.saltbox_managed: "true"
+
+volumes:
+  remediarr-data:
 
 # Define the external Saltbox network if you uncomment it above
 # networks:

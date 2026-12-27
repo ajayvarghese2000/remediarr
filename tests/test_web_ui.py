@@ -177,10 +177,13 @@ def test_review_api_and_independent_webhook_auth(client, monkeypatch):
     rules = original.model_dump()
     rules["review"] = True
     rules["keywords"]["movie_video"] = "Blurry, fake"
+    rules.update(manual_other=True, media_cooldown=600)
     try:
         assert client.post("/ui/api/rules", json={**rules, "cooldown": -1}).status_code == 422
         assert client.post("/ui/api/rules", json=rules).status_code == 200
         assert handlers._bucket_for("fake", "movie") == "video"
+        assert cfg.MANUAL_OTHER and cfg.REMEDIARR_MEDIA_COOLDOWN_SEC == 600
+        assert client.post("/ui/api/rules", json={**rules, "media_cooldown": -1}).status_code == 422
         assert client.post("/webhook/jellyseerr", json={"issue_id": 42}).status_code == 401
         activity.receive.assert_not_awaited()
         hook = {"X-Test-Hook": "hook-only"}

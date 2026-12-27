@@ -25,6 +25,7 @@ ULTRA = {"4k", "4 k", "uhd", "ultra hd", "ultra-hd", "2160p"}
         ("4k isn't working.", "4k"),
         ("Can't play the HD copy", "standard"),
         ("2160p", "4k"),
+        ("No DTS HD audio on the 4K copy", "4k"),
         ("Both audio and video are broken in HD", "standard"),
         ("Both", "both"),
         ("  BOTH! ", "both"),
@@ -90,6 +91,9 @@ def test_custom_aliases_are_literal_and_must_be_distinct():
     assert classify("The new 2K+ copy is broken", {"2k+"}, {"8K"}) == "standard"
     assert classify("cinema", {"cinema"}, {"cinema"}) == "ambiguous"
     assert classify("HD", {"low"}, {"high"}) is None
+    assert classify("non-4K", {"hd"}, {"4k"}) is None
+    assert classify("Ultra HD", {"hd"}, {"4k"}) is None
+    assert classify("Both versions of non-4K", {"hd"}, {"4k"}) is None
 
 
 @pytest.mark.parametrize(

@@ -45,7 +45,7 @@ If a report leaves the version unclear, Remediarr can [ask in Seerr](docs/operat
 
 | Test a connection | Review a report |
 | :---: | :---: |
-| [![Seerr connection test with a successful response and a hidden API key](docs/images/connection.jpg)](docs/images/connection.jpg) | [![A viewer reported a trailer instead of the full movie. The review dialog warns about file removal and offers Dismiss and Approve.](docs/images/approval.jpg)](docs/images/approval.jpg) |
+| [![Seerr connection test with a successful response and a hidden API key](docs/images/connection.jpg)](docs/images/connection.jpg) | [![Report for both HD and 4K copies of Interstellar with the two affected Radarr libraries shown before approval.](docs/images/approval.jpg)](docs/images/approval.jpg) |
 
 *Screenshots use sample reports. The approval example shows replacement mode with Search only switched off.*
 
@@ -60,13 +60,15 @@ If a report leaves the version unclear, Remediarr can [ask in Seerr](docs/operat
 | Identify a fake or poor-quality release | Use the **Video** issue type, or switch to keyword matching and add `fake` and `bad quality` to Video. |
 | Avoid downloading the same release again | Enable **Blocklist bad releases** in replacement mode. Remediarr needs a matching entry in download history. |
 | Keep the issue open until a replacement arrives | Enable **Wait for an import** and configure [import webhooks](docs/operations.md#webhooks) on each media manager. For **Both**, the issue stays open until both libraries confirm every tracked import. |
+| Keep Other reports open for investigation | Enable **Leave Other reports open**. By default Remediarr runs a search and keeps the existing file. |
+| Prevent a second report from replacing the same copy | Set **Replacement cooldown** in seconds. The default is 30 minutes per library. |
 | Try a subtitle fix first | Connect **Bazarr** for the primary libraries (ID 0). If Bazarr fails there, Remediarr can fall back to replacing the video. |
 
 ## Track the result
 
 **Activity** records new reports as they arrive. **Handled** means the action ran. **Imported** means Remediarr confirmed a replacement. If a webhook was missed, use **Check imports** to compare pending reports with recent library history.
 
-[![Activity filtered to movies, showing reports that need review, are waiting for import, have imported or were handled](docs/images/activity.jpg)](docs/images/activity.jpg)
+[![Activity for movies and TV, showing reports that need review, are waiting for import, have imported or were handled](docs/images/activity.jpg)](docs/images/activity.jpg)
 
 ## Documentation
 
@@ -82,6 +84,6 @@ If a report leaves the version unclear, Remediarr can [ask in Seerr](docs/operat
 
 The dashboard runs inside Remediarr's FastAPI application. The [contributor guide](docs/extending.md) explains how to register a service, add a page, extend a replacement rule and run the tests.
 
-Start feature branches from `dev` and target **`dev`** when opening a pull request. Include tests for changes in behaviour and update [.env.example](.env.example) for new settings. Remediarr is under active development. Check the [release notes](https://github.com/sbcrumb/remediarr/releases) before upgrading.
+Start feature branches from `main` and target **`main`** when opening a pull request against this fork. Include tests for changes in behaviour and update [.env.example](.env.example) for new settings. Remediarr is under active development. Check the [release notes](https://github.com/ajayvarghese2000/remediarr/releases) before upgrading.
 
-[Report a bug](https://github.com/sbcrumb/remediarr/issues) · [Join a discussion](https://github.com/sbcrumb/remediarr/discussions) · [Sponsor SBCrumb](https://github.com/sponsors/sbcrumb) · [Other ways to support Remediarr](FUNDING.yml)
+[Original Remediarr project](https://github.com/sbcrumb/remediarr) · [Sponsor SBCrumb](https://github.com/sponsors/sbcrumb) · [Other ways to support Remediarr](FUNDING.yml)

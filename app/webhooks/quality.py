@@ -2,6 +2,10 @@
 
 import re
 
+STANDARD = {"hd", "1080p", "1080", "standard", "regular", "non-4k", "non 4k", "non4k",
+            "non-4 k", "non 4 k", "sd version", "normal quality"}
+ULTRA = {"4k", "4 k", "uhd", "ultra hd", "ultra-hd", "2160p"}
+
 
 # Negating successful playback describes a fault. Other negations can rule out
 # the named version, so ask before acting on them.
@@ -63,19 +67,21 @@ def classify(text: str, standard: set[str], ultra: set[str], *, reply: bool = Fa
     """Return standard, 4k, both, ambiguous, or None for unrelated text."""
     if not text:
         return None
-    text = _normalise(text).strip(" .!,")
+    # DTS-HD describes the audio track, regardless of the video resolution.
+    text = re.sub(r"\bdts[- ]hd\b *", "", _normalise(text)).strip(" .!,")
     standard = {_normalise(word) for word in standard if word.strip()}
     ultra = {_normalise(word) for word in ultra if word.strip()}
 
     # Match complete phrases once. A longer alias such as "non-4K" or
     # "Ultra HD" must consume the shorter quality word inside it.
-    words = sorted(standard | ultra, key=len, reverse=True)
-    matches = set()
-    masked = text.replace("@", " ")
-    if words:
-        pattern = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, words)) + r")(?!\w)")
-        matches = set(pattern.findall(text))
-        masked = pattern.sub("@", masked)
+    configured = standard | ultra
+    words = sorted(configured | STANDARD | ULTRA, key=len, reverse=True)
+    pattern = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, words)) + r")(?!\w)")
+    matches = set(pattern.findall(text))
+    # A disabled phrase must never fall back to the shorter alias inside it.
+    if matches - configured:
+        return None
+    masked = pattern.sub("@", text.replace("@", " "))
 
     message = _PLAYBACK_FAILURE.sub("broken", text)
     if not matches and not re.search(r"\bboth\b", text):

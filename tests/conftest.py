@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 # app.config builds a Settings() at import time with required integration fields
 # (SONARR_URL, etc.). Provide dummies so importing the modules under test does
 # not fail during collection.
@@ -12,3 +14,11 @@ for _k, _v in {
     "SEERR_API_KEY": "x",
 }.items():
     os.environ.setdefault(_k, _v)
+
+
+@pytest.fixture(autouse=True)
+def isolate_replacements(monkeypatch):
+    from app.webhooks import cooldown
+
+    monkeypatch.setattr(cooldown, "_started", {})
+    monkeypatch.setattr(cooldown, "_active", set())

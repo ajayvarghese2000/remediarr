@@ -31,6 +31,7 @@ class Rules(BaseModel):
 
     review: bool
     search_only: bool = False
+    manual_other: bool = Field(default_factory=lambda: cfg.MANUAL_OTHER)
     cleanup_queue: bool = False
     pending_days: int = Field(default=7, ge=1, le=90)
     issue_types: list[int] = Field(default_factory=lambda: [1, 2, 3, 4], min_length=1, max_length=4)
@@ -40,6 +41,7 @@ class Rules(BaseModel):
     close: bool
     comment: bool
     cooldown: int = Field(ge=0, le=86400)
+    media_cooldown: int = Field(default_factory=lambda: cfg.REMEDIARR_MEDIA_COOLDOWN_SEC, ge=0, le=86400)
     keywords: dict[str, str]
 
     @field_validator("issue_types")
@@ -73,6 +75,7 @@ def rules() -> Rules:
     return Rules(
         cleanup_queue=cfg.CLEANUP_QUEUE,
         search_only=cfg.SEARCH_ONLY,
+        manual_other=cfg.MANUAL_OTHER,
         pending_days=cfg.WEB_UI_PENDING_DAYS,
         issue_types=[int(n) for n in cfg.ISSUE_TYPES.split(",")],
         review=cfg.WEB_UI_REVIEW,
@@ -82,6 +85,7 @@ def rules() -> Rules:
         close=handlers.CLOSE_ISSUES,
         comment=handlers.COMMENT_ON_ACTION,
         cooldown=handlers._COOLDOWN_SEC,
+        media_cooldown=cfg.REMEDIARR_MEDIA_COOLDOWN_SEC,
         keywords=keywords,
     )
 
@@ -89,6 +93,7 @@ def rules() -> Rules:
 def apply_rules(value: Rules) -> None:
     cfg.WEB_UI_REVIEW = value.review
     cfg.SEARCH_ONLY = value.search_only
+    cfg.MANUAL_OTHER = value.manual_other
     cfg.CLEANUP_QUEUE = value.cleanup_queue
     cfg.ISSUE_TYPES = ",".join(map(str, value.issue_types))
     cfg.WEB_UI_PENDING_DAYS = value.pending_days
@@ -98,6 +103,7 @@ def apply_rules(value: Rules) -> None:
     cfg.SEERR_CLOSE_ISSUES = handlers.CLOSE_ISSUES = value.close
     cfg.SEERR_COMMENT_ON_ACTION = handlers.COMMENT_ON_ACTION = value.comment
     cfg.REMEDIARR_ISSUE_COOLDOWN_SEC = handlers._COOLDOWN_SEC = value.cooldown
+    cfg.REMEDIARR_MEDIA_COOLDOWN_SEC = value.media_cooldown
 
     for field, name in KEYWORDS.items():
         words = value.keywords[field].split(",")

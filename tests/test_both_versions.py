@@ -294,3 +294,16 @@ def test_prompt_options_still_work_with_custom_aliases(client, issue, monkeypatc
     _report(client)
     _answer(client, issue, "4K")
     hooks.R.delete_moviefiles.assert_awaited_once_with(3, instance=6)
+
+
+def test_second_library_cooldown_prevents_a_partial_replacement(client, issue):
+    with hooks.cooldown.guard("radarr", 6, [3]):
+        pass
+    issue["comments"][0]["message"] = "Both versions are broken"
+    assert _report(client) == "ignored: recent replacement"
+    hooks.R.blocklist_current_release.assert_not_awaited()
+    hooks.R.delete_moviefiles.assert_not_awaited()
+    hooks.R.trigger_search_movie.assert_not_awaited()
+    hooks.jelly_close.assert_not_awaited()
+    assert not hooks.has_pending_imports()
+    assert "recently" in activity.snapshot()[0]["detail"]

@@ -183,3 +183,12 @@ def test_subtitle_group_uses_bazarr_without_waiting_for_video(monkeypatch):
     H.jelly_close.assert_awaited_once_with(11)
     H.S.delete_episodefiles.assert_not_awaited()
     assert not H.pending_imports("sonarr", 2)
+
+
+def test_overlapping_recent_replacement_keeps_a_new_group_open():
+    _report(71, episode=2)
+    _import(2)
+    assert _report(72, "episodes 1 and 2")["detail"] == "ignored: recent replacement"
+    assert not H.has_pending_imports()
+    H.S.delete_episodefiles.assert_awaited_once_with(9, [102], instance=2)
+    H.jelly_close.assert_awaited_once_with(71)

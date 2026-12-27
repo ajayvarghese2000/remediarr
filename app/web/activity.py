@@ -210,7 +210,11 @@ async def _dispatch(row: dict, issue: dict) -> dict:
         raise
     if result.get("detail", "").startswith("ignored"):
         # Keep service errors and file paths in the server log.
-        if row["issue"] in handlers._PENDING_INSTANCE_CLARIFICATION:
+        if result["detail"] == "ignored: recent replacement":
+            set_status(row, "ignored", "Another report recently triggered a replacement. The issue remains open.")
+        elif result["detail"] == "ignored: manual investigation":
+            set_status(row, "ignored", "Other report left open for manual investigation in Seerr.")
+        elif row["issue"] in handlers._PENDING_INSTANCE_CLARIFICATION:
             set_status(row, "ignored", "Waiting for a reply in Seerr. Choose HD, 4K or Both.")
         elif len(row["_instances"]) == 2:
             set_status(row, "ignored", "Could not verify both versions. Check the report and both libraries.")

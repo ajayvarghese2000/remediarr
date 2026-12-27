@@ -154,9 +154,9 @@ def test_handle_jellyseerr_unambiguous_single_instance_unaffected(monkeypatch):
 
 def test_quality_phrases_are_distinct_and_complete():
     media = {"serviceId": 2, "serviceId4k": 9}
-    for text in ("non-4k", "non 4K", "non4k", "Non‑4K", "HD copy", "1080p/HD"):
+    for text in ("non-4k", "non 4K", "non4k", "Non‑4K", "non-4 k", "non 4 k", "HD copy", "1080p/HD"):
         assert H._resolve_instance_for_action(media, text) == (2, False)
     for text in ("4k", "UHD", "Ultra HD", "2160p"):
         assert H._resolve_instance_for_action(media, text) == (9, False)
-    for text in ("4K and HD", "UHD but the 1080p copy too", "HDMI glitch", "24kHz audio"):
+    for text in ("4K and HD", "UHD but the 1080p copy too", "HDMI glitch", "24kHz audio", "DTS-HD MA"):
         assert H._resolve_instance_for_action(media, text) == (None, True)

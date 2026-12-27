@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from app.config import cfg
 from app.services import radarr, sonarr
-from app.webhooks import episode_groups
+from app.webhooks import cooldown, episode_groups
 
 log = logging.getLogger("remediarr")
 
@@ -97,24 +97,26 @@ async def blocklist_episodes(series_id: int, episode_ids: list[int], instance: i
 
 
 async def search_movie(movie_id: int, instance: int, *, replace: bool) -> None:
-    if replace:
-        if cfg.BLOCKLIST_ON_REPLACE:
-            try:
-                blocked = await radarr.blocklist_current_release(movie_id, instance=instance)
-                log.info("Blocklisted %s release(s) for movie %s", blocked, movie_id)
-            except Exception as exc:
-                log.warning("Blocklist failed for movie %s: %s", movie_id, exc)
-        await radarr.delete_moviefiles(movie_id, instance=instance)
-    await radarr.trigger_search_movie(movie_id, instance=instance)
+    with cooldown.guard("radarr", instance, [movie_id] if replace else []):
+        if replace:
+            if cfg.BLOCKLIST_ON_REPLACE:
+                try:
+                    blocked = await radarr.blocklist_current_release(movie_id, instance=instance)
+                    log.info("Blocklisted %s release(s) for movie %s", blocked, movie_id)
+                except Exception as exc:
+                    log.warning("Blocklist failed for movie %s: %s", movie_id, exc)
+            await radarr.delete_moviefiles(movie_id, instance=instance)
+        await radarr.trigger_search_movie(movie_id, instance=instance)
 
 
 async def search_episodes(
     series_id: int, episode_ids: list[int], instance: int, *, replace: bool, whole_season: int | None = None
 ) -> None:
-    if replace:
-        await blocklist_episodes(series_id, episode_ids, instance)
-        await sonarr.delete_episodefiles(series_id, episode_ids, instance=instance)
-    if whole_season is not None:
-        await sonarr.trigger_season_search(series_id, whole_season, instance=instance)
-    else:
-        await sonarr.trigger_episode_search(episode_ids, instance=instance)
+    with cooldown.guard("sonarr", instance, episode_ids if replace else []):
+        if replace:
+            await blocklist_episodes(series_id, episode_ids, instance)
+            await sonarr.delete_episodefiles(series_id, episode_ids, instance=instance)
+        if whole_season is not None:
+            await sonarr.trigger_season_search(series_id, whole_season, instance=instance)
+        else:
+            await sonarr.trigger_episode_search(episode_ids, instance=instance)

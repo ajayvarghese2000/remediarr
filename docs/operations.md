@@ -72,7 +72,7 @@ With [requirements.txt](../requirements.txt) installed, run from the repository 
 python -m uvicorn app.main:app --env-file remediarr.env --host 127.0.0.1 --port 8189
 ```
 
-For Docker, remove the `environment` block from the Compose example and use `env_file: [remediarr.env]` in its place. Run `docker compose up -d --build` again. For an upstream release, the [example Compose file](../docker-compose.example.yml) uses `ghcr.io/sbcrumb/remediarr:latest`. A published image may have different features and defaults. Build locally to use this branch's search-only setting.
+For Docker, remove the `environment` block from the Compose example and use `env_file: [remediarr.env]` in its place. Run `docker compose up -d --build` again. The [example Compose file](../docker-compose.example.yml) points to this fork's `ghcr.io/ajayvarghese2000/remediarr:latest` image. Build locally to run unreleased changes.
 
 > [!WARNING]
 > With search-only mode off, Remediarr can delete a file before a replacement is available. Check the affected library, matching rules and backups before enabling replacements.
@@ -94,6 +94,8 @@ Saving the URL **enables header authentication immediately**. If you have existi
 | **Failed** | Check the service API key, administrator permissions, URL, certificates and return route to Remediarr. Inspect the remote settings before retrying an uncertain save. |
 
 Remediarr checks senders in sequence. It uses only the untouched default webhook slot in Seerr. A custom template counts as configured even if the URL is blank. On a media manager, any existing webhook blocks automatic creation, including one for another application. A matching connection is left in place. Remediarr never deletes remote connections when you disable an instance or turn off import tracking. Avoid editing Seerr's single webhook slot during setup. Another administrator could save a change between the final check and the write.
+
+[![Webhook checks and automatic setup with a matching Seerr webhook](images/webhooks.jpg)](images/webhooks.jpg)
 
 ### Connection succeeds but the webhook test fails
 
@@ -157,7 +159,7 @@ For automatic questions, enable **Rules → Post comments** (`SEERR_COMMENT_ON_A
 
 If Seerr identifies only one library, Remediarr uses its mapping. Without server IDs, a single configured library is the only fallback for a single version. Invalid IDs, missing mappings or conflicting quality settings leave the issue open. Finish pending imports before remapping or disabling a library. See [storage and recovery](web-ui.md#storage-and-recovery) for missed events and restarts.
 
-`QUALITY_STANDARD_KEYWORDS` and `QUALITY_4K_KEYWORDS` replace the default phrases. Keep `hd` and `4k` in the respective lists if you want those replies to work. `non-4k` identifies the standard copy.
+`QUALITY_STANDARD_KEYWORDS` and `QUALITY_4K_KEYWORDS` replace the default phrases. The prompt always accepts `HD`, `4K` and `Both` in replies. With the default keywords, `non-4k` selects the standard copy and `Ultra HD` selects 4K. The audio codec `DTS-HD` does not select a library.
 
 ### Environment configuration
 
@@ -178,12 +180,14 @@ The URL and key determine the connection. The `4k` in a hostname is just a name.
 | Setting | Effect |
 | --- | --- |
 | `ISSUE_TYPES` | Accept a comma-separated list of Seerr types. Video is 1, Audio 2, Subtitles 3 and Other 4. |
-| `ISSUE_TYPE_AS_BUCKET` | Use the issue type for matching. Other requests a search only. Set to `false` for keyword matching. |
+| `ISSUE_TYPE_AS_BUCKET` | Use the issue type for matching. Other runs a search by default. Set to `false` for keyword matching. |
 | `SEARCH_ONLY` | Keep existing files and skip blocklisting and queue cleanup. Quality profiles can prevent an upgrade. |
 | `BLOCKLIST_ON_REPLACE` | Try to block the original release using download history. Another upload of the same content may still match. |
 | `CLEANUP_QUEUE` | Cancel and blocklist unambiguous matching downloads during replacement. Shared downloads are skipped. |
 | `CONFIRM_REPLACEMENT_IMPORT` | Wait for every selected library to confirm its replacements before closing an issue. Search-only and successful Bazarr actions finish at request time. |
 | `SEERR_CLOSE_ISSUES`, `SEERR_COMMENT_ON_ACTION` | Control automatic closure and comments independently. Both default to `true`. |
+| `MANUAL_OTHER` | Leave Other reports open for manual investigation. Defaults to off, which runs a search and keeps the file. |
+| `REMEDIARR_MEDIA_COOLDOWN_SEC` | Prevent a new report from replacing the same movie or episode on the same server. Defaults to 1,800 seconds from the search. Set to 0 to disable. The timer resets on restart. Pending imports can still accept additional reports. |
 | `REMEDIARR_ISSUE_COOLDOWN_SEC` | Limit repeated actions on the same issue. Defaults to 90 seconds. |
 
 In keyword mode, each list replaces its defaults. Only wrong-title phrases are specific to movies or TV. The remaining groups match phrases from either list. If no phrase matches, Remediarr can suggest keywords in a Seerr comment.

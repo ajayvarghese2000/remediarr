@@ -18,7 +18,7 @@ const KEYWORD_GROUPS =
     audio:     "Audio",
     subtitles: "Subtitles",
     wrong:     "Wrong title",
-    other:     "Search only"
+    other:     "Other"
 };
 
 /**
@@ -94,7 +94,8 @@ export function rules()
             </div>
             ${toggle("search_only", "Search only", "Keep existing files and skip blocklisting. A search may find no upgrade if the current file meets your quality profile.")}
             ${toggle("review", "Require manual approval", "Hold new reports in the review queue. Turning this off lets matching reports trigger file removal automatically.")}
-            ${toggle("by_type", "Use Seerr issue type", "Use Video, Audio or Subtitles for replacements and Other for search only. Ignore keyword lists.")}
+            ${toggle("by_type", "Use Seerr issue type", "Use Video, Audio or Subtitles for replacements. Ignore keyword lists.")}
+            ${toggle("manual_other", "Leave Other reports open", "Flag Other reports for manual investigation in Seerr. Leave off to run a search and keep the file.")}
             ${toggle("blocklist", "Blocklist bad releases", "Try to mark the original download as failed before a replacement search.")}
             ${toggle("cleanup_queue", "Remove matching queue items", "During replacement, cancel and blocklist matching in-progress downloads. Leave off to keep ongoing downloads. Search only always skips this.")}
             ${toggle("confirm_import", "Wait for an import", "Keep supported issues open until Sonarr or Radarr confirms the import. " + imports)}
@@ -105,6 +106,10 @@ export function rules()
             <label class="toggle">
                 <span><strong>Cooldown in seconds</strong><small>Minimum time between actions on the same issue.</small></span>
                 <input type="number" name="cooldown" min="0" max="86400" value="${esc(data.rules.cooldown)}" required>
+            </label>
+            <label class="toggle">
+                <span><strong>Replacement cooldown in seconds</strong><small>Prevent a second report from replacing the same movie or episode in the same library. Set to 0 to disable.</small></span>
+                <input type="number" name="media_cooldown" min="0" max="86400" value="${esc(data.rules.media_cooldown)}" required>
             </label>
         </section>
         <section class="panel">

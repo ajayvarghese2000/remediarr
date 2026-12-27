@@ -62,6 +62,8 @@ In **Webhooks**, set **Remediarr URL** to an address your senders can reach, suc
 4. Open **Webhooks** and check the callback address. Use **Check status** for a read-only check or **Set up missing** to test and create new connections. If the API test passes but the webhook fails, [check the return route](operations.md#connection-succeeds-but-the-webhook-test-fails). Follow the [manual instructions](operations.md#manual-setup) for disabled, customised or conflicting webhooks. Enable **Wait for an import** in **Rules** to include each enabled media manager.
 5. Report a video issue in Seerr. For TV, choose a specific episode or season. For separate HD and 4K libraries, try “It’s the 4K one that’s broken” or “Both versions are broken.” See [how to answer in Seerr](operations.md#routing-an-issue) if the initial report leaves the version unclear. Open **Review queue**, verify the selected servers and action and select **Approve** or **Dismiss**. Dismissal leaves the Seerr issue open. A change to the report, rules or target library may require another review.
 
+[![Connections with separate Radarr and Sonarr servers for HD and 4K](images/connections.jpg)](images/connections.jpg)
+
 The dashboard begins recording when webhooks arrive. It does not import older Seerr tickets. **Handled** means the action ran. **Imported** requires a matching confirmation for every tracked replacement, including both libraries when the viewer selected **Both**. Search-only and successful Bazarr subtitle actions do not wait for a video import. An unscoped whole-show report never triggers a series-wide deletion in UI mode.
 
 ## Processing rules
@@ -69,6 +71,8 @@ The dashboard begins recording when webhooks arrive. It does not import older Se
 The example below uses manual approval, blocklisting and import confirmation for replacements. **Search only is off** in this example. Turn it on to preserve current media while testing. Select **Save changes** to apply the rules. If a pending report's action changes, Remediarr asks you to review it again.
 
 [![Rules for issue types, search mode, manual approval, blocklisting, queue cleanup and import confirmation](images/rules.jpg)](images/rules.jpg)
+
+**Leave Other reports open** lets you investigate those reports in Seerr without running a search. It is off by default. **Replacement cooldown** protects the same movie or episode across different issues on one server. It starts when a replacement search succeeds. If a second report overlaps a recently replaced file, the issue stays open.
 
 See [rules and notifications](operations.md#rules-and-notifications) for the corresponding environment variables and keyword examples.
 

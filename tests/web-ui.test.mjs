@@ -188,6 +188,8 @@ test("first launch and optional integration discovery", () =>
     assert.match(overview(), /Connect your services/);
     assert.match(connections(), /data-service="music"/);
     assert.match(rules(), /name="search_only"/);
+    assert.match(rules(), /name="manual_other"/);
+    assert.match(rules(), /name="media_cooldown"/);
     assert.match(webhooks(), /http:\/\/localhost:8189\/webhook\/jellyseerr/);
 });
 

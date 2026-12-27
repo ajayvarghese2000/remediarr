@@ -10,7 +10,7 @@ from app.services.jellyseerr import (
     jelly_fetch_issue, jelly_last_human_comment, jelly_comment, jelly_close, is_our_comment,
     _extract_issue_context,
 )
-from app.webhooks import copies, episode_groups, quality
+from app.webhooks import cooldown, copies, episode_groups, quality
 from app.services import radarr as R
 from app.services import sonarr as S
 from app.services import bazarr as B
@@ -162,10 +162,8 @@ MOV_VIDEO = set(_csv("MOVIE_VIDEO_KEYWORDS") or ["no video", "video missing", "b
 MOV_SUBS = set(_csv("MOVIE_SUBTITLE_KEYWORDS") or ["missing subs", "no subtitles", "bad subtitles", "wrong subs", "subs out of sync"])
 MOV_OTHER = set(_csv("MOVIE_OTHER_KEYWORDS") or ["buffering", "playback error", "corrupt file"])
 MOV_WRONG = set(_csv("MOVIE_WRONG_KEYWORDS") or ["not the right movie", "wrong movie", "incorrect movie"])
-QUALITY_4K_KEYWORDS = set(_csv(QUALITY_4K_KEYWORDS_ENV) or ["4k", "4 k", "uhd", "ultra hd", "ultra-hd", "2160p"])
-QUALITY_STANDARD_KEYWORDS = set(_csv(QUALITY_STANDARD_KEYWORDS_ENV) or [
-    "hd", "1080p", "1080", "standard", "regular", "non-4k", "non 4k", "non4k", "sd version", "normal quality",
-])
+QUALITY_4K_KEYWORDS = set(_csv(QUALITY_4K_KEYWORDS_ENV) or quality.ULTRA)
+QUALITY_STANDARD_KEYWORDS = set(_csv(QUALITY_STANDARD_KEYWORDS_ENV) or quality.STANDARD)
 
 def _bucket_for(text: str, media_type: Optional[str]) -> Optional[str]:
     if not text:
@@ -806,6 +804,15 @@ async def _handle_both(issue_id: int, issue: dict, selected: list[int], bucket: 
 
     replace = bucket in REPLACE_BUCKETS
     confirm = cfg.CONFIRM_REPLACEMENT_IMPORT and replace
+    if replace:
+        for plan in plans:
+            pending = stores[plan.instance] if confirm else {}
+            if plan.season is None:
+                fresh = [] if plan.media_id in pending else [plan.media_id]
+            else:
+                fresh = [number for key, number in plan.episodes.items() if key not in pending]
+            cooldown.check(service, plan.instance, fresh)
+
     try:
         for plan in plans:
             await _start_copy(plan, issue_id, replace=replace, confirm=confirm)
@@ -956,24 +963,25 @@ async def _handle_tv_specific_episodes(issue_id: int, series: Dict[str, Any], se
         log.info("No matching episode files found in Sonarr for S%02d eps %s", season, episodes)
         return False
 
-    if bucket in REPLACE_BUCKETS:
-        # Blocklist all reported episodes in ONE pass before deleting: episodes from
-        # the same season pack share a downloadId, and marking that grab failed twice
-        # would double-blocklist it and fire a second redownload.
-        await copies.blocklist_episodes(series_id, all_episode_ids, instance=instance)
-        for ep_num, ep_ids in handled_eps:
-            # One episode's delete failing (e.g. a Sonarr timeout) shouldn't abort
-            # the whole batch — every other episode here was just blocklisted above,
-            # so skipping the rest of the loop on an exception would leave them
-            # blocklisted but never actually deleted/re-searched, which is worse
-            # than not blocklisting at all.
-            try:
-                removed = await S.delete_episodefiles(series_id, ep_ids, instance=instance)
-                log.info("Deleted %s files for S%02dE%02d", removed, season, ep_num)
-            except Exception as e:
-                log.warning("Failed to delete files for S%02dE%02d: %s", season, ep_num, e)
+    with cooldown.guard("sonarr", instance, all_episode_ids if bucket in REPLACE_BUCKETS else []):
+        if bucket in REPLACE_BUCKETS:
+            # Blocklist all reported episodes in ONE pass before deleting: episodes from
+            # the same season pack share a downloadId, and marking that grab failed twice
+            # would double-blocklist it and fire a second redownload.
+            await copies.blocklist_episodes(series_id, all_episode_ids, instance=instance)
+            for ep_num, ep_ids in handled_eps:
+                # One episode's delete failing (e.g. a Sonarr timeout) shouldn't abort
+                # the whole batch — every other episode here was just blocklisted above,
+                # so skipping the rest of the loop on an exception would leave them
+                # blocklisted but never actually deleted/re-searched, which is worse
+                # than not blocklisting at all.
+                try:
+                    removed = await S.delete_episodefiles(series_id, ep_ids, instance=instance)
+                    log.info("Deleted %s files for S%02dE%02d", removed, season, ep_num)
+                except Exception as e:
+                    log.warning("Failed to delete files for S%02dE%02d: %s", season, ep_num, e)
 
-    await S.trigger_episode_search(all_episode_ids, instance=instance)
+        await S.trigger_episode_search(all_episode_ids, instance=instance)
 
     ep_list = ", ".join(f"E{e:02d}" for e, _ in handled_eps)
     if bucket == "other":
@@ -999,13 +1007,15 @@ async def _handle_tv_season(issue_id: int, series: Dict[str, Any], season: int,
     if cfg.CONFIRM_REPLACEMENT_IMPORT and bucket != "other":
         return await _confirm_tv_group(issue_id, series, season, None, instance)
 
+    all_ids = []
     if bucket in REPLACE_BUCKETS:
         all_ids = await S.get_all_episode_ids_for_season(series_id, season, instance=instance)
-        await copies.blocklist_episodes(series_id, all_ids, instance=instance)
-        removed = await S.delete_all_episodefiles_for_season(series_id, season, instance=instance)
-        log.info("Deleted %s episode files for series %s season %s", removed, series_id, season)
-
-    await S.trigger_season_search(series_id, season, instance=instance)
+    with cooldown.guard("sonarr", instance, all_ids):
+        if bucket in REPLACE_BUCKETS:
+            await copies.blocklist_episodes(series_id, all_ids, instance=instance)
+            removed = await S.delete_all_episodefiles_for_season(series_id, season, instance=instance)
+            log.info("Deleted %s episode files for series %s season %s", removed, series_id, season)
+        await S.trigger_season_search(series_id, season, instance=instance)
     log.info("Triggered SeasonSearch for series %s season %s", series_id, season)
 
     if bucket == "other":
@@ -1186,6 +1196,20 @@ async def handle_jellyseerr(payload: Dict[str, Any], *,
 
     log.info("Processing issue %s", issue_id)
 
+    try:
+        return await _process_issue(issue_id, payload, verified_issue)
+    except cooldown.RecentReplacement:
+        _bump_cooldown(issue_id)
+        if COMMENT_ON_ACTION:
+            await jelly_comment(
+                issue_id,
+                f"{PREFIX} Another report recently triggered a replacement for this file. "
+                "I've left this issue open without starting another search.",
+            )
+        return {"ok": True, "detail": "ignored: recent replacement"}
+
+
+async def _process_issue(issue_id: int, payload: dict, verified_issue: dict | None) -> dict:
     # Skip if issue is already resolved to prevent processing resolved issue webhooks
     if (payload.get("issue") or {}).get("issue_status") == "RESOLVED":
         log.info("Issue %s already resolved, skipping", issue_id)
@@ -1304,6 +1328,17 @@ async def handle_jellyseerr(payload: Dict[str, Any], *,
             await jelly_comment(issue_id, coach_msg)
         
         return {"ok": True, "detail": "ignored: no actionable keywords"}
+
+    # Search-only mode also uses the Other bucket, so check the original match first.
+    if bucket == "other" and cfg.MANUAL_OTHER:
+        if _under_cooldown(issue_id):
+            return {"ok": True, "detail": "ignored: cooldown"}
+        _bump_cooldown(issue_id)
+        _PENDING_INSTANCE_CLARIFICATION.pop(issue_id, None)
+        if COMMENT_ON_ACTION:
+            await jelly_comment(issue_id, f"{PREFIX} I've left this issue open for manual investigation. No files changed.")
+        await notify("Remediarr - Other", f"Issue #{issue_id} needs manual investigation in Seerr.")
+        return {"ok": True, "detail": "ignored: manual investigation"}
 
     # Apply after keyword/type matching, including a resumed 4K clarification.
     # Search only bypasses both file replacement and Bazarr subtitle deletion.

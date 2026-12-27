@@ -88,6 +88,8 @@ def _update_revision(row: dict, issue: dict, message: str, bucket: str | None) -
         cfg.ISSUE_TYPE_AS_BUCKET,
         cfg.BLOCKLIST_ON_REPLACE,
         cfg.SEARCH_ONLY,
+        cfg.MANUAL_OTHER,
+        cfg.REMEDIARR_MEDIA_COOLDOWN_SEC,
         cfg.CLEANUP_QUEUE,
         cfg.ISSUE_TYPES,
         cfg.CONFIRM_REPLACEMENT_IMPORT,
@@ -217,7 +219,9 @@ def inspect_report(row: dict, issue: dict) -> None:
 
     service = "radarr" if kind == "movie" else "sonarr"
     libraries = handlers.configured_instances(service)
-    if clarify:
+    if bucket == "other" and cfg.MANUAL_OTHER:
+        description = "Leave this issue open for manual investigation in Seerr. No search or file changes."
+    elif clarify:
         description = "Ask in Seerr which version is affected. The viewer can reply HD, 4K or Both."
     elif not selected:
         set_status(row, "ignored", "Check the reported quality and connected libraries. No files changed.")

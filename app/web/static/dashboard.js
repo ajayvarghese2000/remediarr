@@ -164,7 +164,7 @@ function layout()
                 <a class="home" href="#overview">${brand()}</a>
                 <nav>${navigation(key)}</nav>
                 <footer>
-                    <a href="https://github.com/sbcrumb/remediarr" target="_blank" rel="noopener noreferrer">GitHub ${icon("external", 16)}</a>
+                    <a href="https://github.com/ajayvarghese2000/remediarr" target="_blank" rel="noopener noreferrer">GitHub ${icon("external", 16)}</a>
                     <button data-action="account">${icon("shield", 17)} Account</button>
                     <button data-action="logout">${icon("logout", 17)} Sign out</button>
                     <div class="version"><span class="dot"></span>Remediarr v${esc(data.version)}</div>
