@@ -2,22 +2,26 @@
 
 Choose the [Python setup](README.md#quick-start) for a desktop installation, [Docker Compose](docs/operations.md#docker-compose) for a server, or the [headless service](docs/operations.md#headless-setup) for automatic processing without the dashboard. The steps below use the dashboard.
 
-## 1. Find the API keys
+## 1. Create your account
+
+Open [the local dashboard](http://127.0.0.1:8189/ui/) or your server's dashboard address. Choose an administrator username and confirm your password. A remote installation also asks for the [setup code](docs/operations.md#docker-compose). Select **Remember me** on a private device to stay signed in for up to 30 days.
+
+The account is required. You can skip any of the services, finish the wizard and return to **Connections** later.
+
+## 2. Connect the services
 
 | Service | Where to look | When to connect it |
 | --- | --- | --- |
-| Seerr or Jellyseerr | Settings → General | All installations |
+| Seerr or Jellyseerr | Settings → General | All reports |
 | Radarr | Settings → General → Security | Movies |
 | Sonarr | Settings → General → Security | TV |
 | Bazarr | Settings → General | Optional subtitle searches |
 
-Treat API keys as passwords. The dashboard's admin token and your [webhook credential](docs/operations.md#webhooks) serve different purposes. Use separate values for each.
+Use separate credentials for your dashboard account, API keys and [webhooks](docs/operations.md#webhooks).
 
-## 2. Connect the services
-
-Open **Connections** in Remediarr. Enter the base URL and API key for Seerr and each media manager. Select **Test connection**, then **Save**. A successful test alone leaves your saved settings unchanged.
-
-Use a URL that the Remediarr process can reach. If everything runs directly on the same computer, a typical Seerr address is `http://127.0.0.1:5055`. On a shared Compose network it might be `http://seerr:5055`. Inside a container, `localhost` points back to that container.
+1. Select a service in the wizard or under **Connections**. Enter its base URL and API key. Use the address reachable from the Remediarr host. Examples include `http://127.0.0.1:5055` on the same machine, `http://seerr:5055` on a shared Docker network or `https://media.example.org/seerr` behind a proxy.
+2. Choose **Test connection**. You can correct and retest the values without saving them. For private HTTPS certificates, see [HTTPS connections](docs/operations.md#https-connections).
+3. Choose **Save** when ready. Repeat for Seerr and at least one media manager. To check a saved connection later, select **Test** on its card.
 
 ## 3. Run a test without removing media
 

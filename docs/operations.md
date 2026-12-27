@@ -4,13 +4,13 @@ Use the [local web UI guide](web-ui.md) for a desktop install. For a server, run
 
 ## Docker Compose
 
-Build from this checkout to include the dashboard. Keep the admin token and webhook credential separate. Generate two random values on a trusted machine.
+Build from this checkout to include the dashboard. Generate separate values for the initial setup code and webhook credential.
 
 ```sh
 python -c "import secrets; print(secrets.token_urlsafe(32)); print(secrets.token_urlsafe(32))"
 ```
 
-Create a private `.env` beside the Dockerfile. Put the first value in `WEB_UI_TOKEN` and the second in `WEBHOOK_HEADER_VALUE`. Keep the values out of Git. Save this as `compose.yaml` in the same directory.
+Create a private `.env` beside the Dockerfile. Put the first value in `WEB_UI_SETUP_CODE` and the second in `WEBHOOK_HEADER_VALUE`. Keep both out of Git. Save this as `compose.yaml` in the same directory.
 
 ```yaml
 services:
@@ -20,7 +20,8 @@ services:
     ports:
       - "127.0.0.1:8189:8189"
     environment:
-      WEB_UI_TOKEN: ${WEB_UI_TOKEN:?Set WEB_UI_TOKEN in .env}
+      WEB_UI_ENABLED: "true"
+      WEB_UI_SETUP_CODE: ${WEB_UI_SETUP_CODE:?Set WEB_UI_SETUP_CODE in .env}
       WEB_UI_REVIEW: "true"
       SEARCH_ONLY: "true"
       WEBHOOK_HEADER_NAME: Authorization
@@ -32,13 +33,23 @@ volumes:
   remediarr-data:
 ```
 
-Run `docker compose up -d --build` and open [the dashboard](http://127.0.0.1:8189/ui/) on the Docker host. Sign in with the admin token. This example starts in manual review and search-only mode. Settings saved in **Rules** or **Connections** override the corresponding environment defaults. Preserve the volume across upgrades. It holds [credentials and recovery data](web-ui.md#storage-and-recovery).
+Run `docker compose up -d --build` and open [the dashboard](http://127.0.0.1:8189/ui/) on the Docker host. Enter the setup code in the wizard and create your administrator username and password. You can then remove the `WEB_UI_SETUP_CODE` line from both files and run `docker compose up -d` again. For a mounted secret, use `WEB_UI_SETUP_CODE_FILE` with the path inside the container instead of `WEB_UI_SETUP_CODE`.
 
-The published port listens only on the host's loopback interface. Containers on the same Compose network can reach `http://remediarr:8189`. For other machines, use a private network or an HTTPS reverse proxy with access controls. Keep admin routes private. To pass additional settings through Compose, add them to `environment` or reference a private `env_file`.
+This example starts with manual review and search-only mode enabled. Settings saved in **Rules** or **Connections** override the corresponding environment defaults. Preserve the volume across upgrades. It holds [credentials and recovery data](web-ui.md#storage-and-recovery).
+
+The published port listens only on the host's loopback interface. Containers on the same Compose network can reach `http://remediarr:8189`. Keep admin routes private. Pass additional settings through Compose using `environment` or a private `env_file`.
+
+## HTTPS connections
+
+**Integrations** accept HTTP and HTTPS base URLs, including a path such as `https://media.example.org/sonarr`. Enter the final URL directly. **Test connection** checks the service without following redirects or saving the draft. If you change the address, enter the API key again.
+
+For a private certificate authority, set `REMEDIARR_CA_FILE` to the path of a PEM file containing the trusted CA certificates. In Docker, mount the file read-only and use the path inside the container. For example, add `- ./home-ca.pem:/certs/home-ca.pem:ro` to the service's `volumes` list and `REMEDIARR_CA_FILE: /certs/home-ca.pem` under `environment`. Restart Remediarr. Connection tests and normal service requests verify the certificate and hostname.
+
+**Remote dashboard access** should go through an HTTPS reverse proxy. Preserve the public `Host` and browser `Origin`. Have the proxy set `X-Forwarded-Proto` to `https` and configure Uvicorn's `FORWARDED_ALLOW_IPS` with the trusted proxy address only. Remediarr checks the request origin on dashboard writes and sets the session cookie's `Secure` flag over HTTPS.
 
 ## Headless setup
 
-Leave `WEB_UI_TOKEN` and `WEB_UI_TOKEN_FILE` unset. The headless service processes matching reports automatically and requires all three primary connections. For a movie-only or TV-only installation, use the dashboard.
+Run `app.main:app` with `WEB_UI_ENABLED` off and both legacy settings (`WEB_UI_TOKEN` and `WEB_UI_TOKEN_FILE`) unset. The headless service processes matching reports automatically and requires all three primary connections. For a movie-only or TV-only installation, use the dashboard.
 
 Create a private `remediarr.env` with the following values. Replace each placeholder and use base URLs reachable from Remediarr. Legacy `JELLYSEERR_URL` and `JELLYSEERR_API_KEY` aliases also work.
 
@@ -128,6 +139,9 @@ TV_WRONG_KEYWORDS="wrong episode,incorrect show"
 
 | Symptom | Check |
 | --- | --- |
+| Too many sign-in attempts | After five failed password checks, wait one minute before trying again. |
+| Forgotten password | Stop the service and use [password reset](web-ui.md#change-or-reset-your-password) with the existing data directory. |
+| HTTPS connection fails | Verify the hostname, certificate chain and [private CA file](#https-connections) from the Remediarr host. |
 | No reports appear | Test the webhook from Seerr. Inside a container, `localhost` refers to that container. Only new notifications enter the dashboard. |
 | Webhook returns 401 | Compare the full header value, including any `Bearer ` prefix. Check whether Seerr signing is enabled. |
 | Webhook returns 503 | Complete the primary connections, check data-directory permissions and review outstanding reports if all 200 slots are active. |
@@ -145,6 +159,6 @@ Set `LOG_LEVEL=DEBUG` and restart for more detail. Remove credentials, request U
 | `GET /health` | Process health |
 | `GET /health/detailed` | Sonarr and Radarr instances plus Bazarr. Check the JSON status for `degraded`. |
 | `GET /docs` | Interactive API documentation |
-| `GET /ui/` | Optional dashboard. Its management API requires the admin token. |
+| `GET /ui/` | Setup, sign-in and dashboard. Management requests require an authenticated session. |
 
 The three [webhook endpoints](#webhooks) accept `POST` requests.

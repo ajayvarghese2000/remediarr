@@ -21,35 +21,22 @@ When a movie turns out to be a trailer or an episode has no sound, viewers can f
 
 ## Quick start
 
-The web UI needs Seerr or Jellyseerr and at least one media manager. Connect **Bazarr** if you also want subtitle searches.
-
-Run the following commands from the repository root using Python 3.11 or 3.12. The first two commands set up the virtual environment. After that, run just the last command to start Remediarr.
-
-**Windows (PowerShell)**
+From the repository root, run these commands with Python 3.11 or 3.12. On Linux and macOS, use `python3` if needed.
 
 ```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m app.web
+python -m pip install -r requirements.txt
+python -m app.web
 ```
 
-For Python 3.12, use `py -3.12` in the first command.
+Open [http://127.0.0.1:8189/ui/](http://127.0.0.1:8189/ui/) and create your administrator username and password. You can connect your library in the setup wizard or skip ahead and use **Connections** later.
 
-**Linux and macOS**
-
-```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m app.web
-```
-
-Open the **private link printed in the terminal** and keep the terminal open. Remediarr listens on `127.0.0.1:8189`. If Seerr runs in a container or on another machine, follow the [server setup guide](docs/operations.md#docker-compose).
+Keep the terminal open while Remediarr runs. Next time, just run `python -m app.web`. If Seerr runs in a container or on another machine, follow the [server setup guide](docs/operations.md#docker-compose).
 
 For automatic processing without the dashboard, follow the [headless setup guide](docs/operations.md#headless-setup).
 
 ## Your first report
 
-1. In **Connections**, enter each service URL and API key. Select **Test connection**, then **Save**.
+1. Connect **Seerr** or **Jellyseerr** and at least one of **Radarr** (movies) or **Sonarr** (TV). **Bazarr** is optional for subtitles. Enter the HTTP or HTTPS base URL and API key, then choose **Test connection**. Only **Save** applies the changes.
 2. In **Rules**, enable **Require manual approval** and **Search only** while testing. Choose **Use Seerr issue type** to accept a Video report without requiring specific keywords.
 3. In **Webhooks**, copy the Seerr URL. In Seerr, open **Settings → Notifications → Webhooks**, select **POST** and enable **Issue Reported**. Keep the default JSON payload. Send a test notification to check the connection.
 4. Report a problem on a title in Seerr. Open **Review queue** to see what Remediarr proposes. **Dismiss** leaves the issue open in Seerr without changing any files.

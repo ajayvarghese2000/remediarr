@@ -1,30 +1,45 @@
 # Remediarr web UI
 
-The dashboard runs in the same FastAPI process as the webhooks. Python 3.11 or 3.12 is sufficient. There is no separate front-end build, web server or database.
+Remediarr serves the dashboard and webhooks from one FastAPI process. The administrator account uses Python's built-in SQLite support.
 
 ## Run locally
 
-Extract the repository to a writable folder and open a terminal there. Install the requirements on first use and after changes to `requirements.txt`. To start the server again, run the last command for your platform.
-
-On Windows, open PowerShell and use `py -3.11` or `py -3.12` for the installed Python version.
+Extract the repository to a writable folder and open a terminal there. Run these commands on first use with Python 3.11 or 3.12. Substitute `python3` if needed.
 
 ```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m app.web
+python -m pip install -r requirements.txt
+python -m app.web
 ```
 
-On Linux or macOS, run the following commands from the repository root.
+Open [http://127.0.0.1:8189/ui/](http://127.0.0.1:8189/ui/) once Uvicorn has started. This launcher listens only on `127.0.0.1`. If port 8189 is in use, set `APP_PORT`. Press Ctrl+C to stop the server. Next time, run `python -m app.web` from the same folder so Remediarr finds your data.
+
+## Set up the administrator
+
+1. Choose a username of 1 to 64 printable characters without spaces. Enter and confirm a password of 12 to 256 characters. For a remote installation, enter the [server setup code](operations.md#docker-compose) as well. A local installation also asks for the code if you configured one.
+2. Choose the services you want to connect. Test each HTTP or HTTPS address with its API key before saving. Leave any service you don't need blank or select **Skip for now** to configure them all later.
+3. Select **Continue**, check the summary, then select **Open dashboard**. Return to **Connections** to add or edit services at any time. Processing needs Seerr and at least one of Radarr or Sonarr.
+
+Every dashboard session requires an account, including on the local network. A standard session lasts up to 12 hours and uses a browser session cookie. **Remember me** keeps you signed in for up to 30 days. Use **Sign out** on shared computers.
+
+### Change or reset your password
+
+Open **Account** and enter your current password to change your username or password. Saving the change signs out all sessions.
+
+If you forget the password, stop Remediarr. From the same folder and with the same `WEB_UI_DIR`, run the following command and follow the prompts.
+
+```powershell
+python -m app.web --reset-password
+```
+
+Restart Remediarr and sign in with the new password. Resetting the password closes all sessions and keeps your username, saved connections, rules and activity.
+
+If you used the [Compose example](operations.md#docker-compose), run these commands from the directory containing `compose.yaml` to reset the same account.
 
 ```sh
-python3.11 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m app.web
+docker compose stop remediarr
+docker compose run --rm remediarr python -m app.web --reset-password
+docker compose start remediarr
 ```
-
-Wait for Uvicorn to start, then open the private link printed in the terminal. The web server binds only to 127.0.0.1. The default address is [http://127.0.0.1:8189/ui/](http://127.0.0.1:8189/ui/). Stop it with Ctrl+C. If you already run a Remediarr process on this port, stop that process first or set a different `APP_PORT`.
-
-Without an explicit admin token, `python -m app.web` generates a random one each time. The link contains this token in a URL fragment. The browser removes the fragment and keeps the token in session storage for the tab. Sign out to clear it. Anyone with the link can administer this instance. Keep the terminal output private.
 
 ## Connect your library
 
@@ -47,13 +62,17 @@ See [rules and notifications](operations.md#rules-and-notifications) for the cor
 
 ## Existing deployments
 
-The normal `app.main:app` entry point keeps the UI disabled until `WEB_UI_TOKEN` is set. The original root JSON, OpenAPI and health endpoints retain their paths. Use a single worker. The existing Dockerfile copies the UI along with the app. Build this branch locally to use these changes. For Docker, mount a writable private volume at `/app/data`. Restart after changing environment variables.
+Keep your existing `WEB_UI_DIR` when upgrading. The first visit asks you to create an administrator. Your saved connections, rules and activity stay in place.
 
-Generate a permanent admin token with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Set it in the process environment or private local `.env`. A permanent token is entered on the sign-in page. Do not expose the port directly to the public internet. Use HTTPS and access controls if allowing remote access.
+If you used `WEB_UI_TOKEN` or `WEB_UI_TOKEN_FILE`, the old token enables the UI and serves as the initial setup code. It cannot sign you in or authorise API requests. After creating your account, set `WEB_UI_ENABLED=true` for `app.main:app`, remove the old token setting and restart. The local `python -m app.web` launcher enables the UI automatically.
+
+For servers, see [Docker Compose](operations.md#docker-compose) and [HTTPS connections](operations.md#https-connections). Run a single worker and mount a private writable volume at `/app/data` in Docker. Restart after changing environment variables.
 
 | Setting | Behaviour |
 | --- | --- |
-| `WEB_UI_TOKEN` | Enables authenticated admin APIs. Use at least 24 printable ASCII characters without spaces. |
+| `WEB_UI_ENABLED` | Enable the dashboard on `app.main:app`. Defaults to off for new server installations. |
+| `WEB_UI_SETUP_CODE` | Protect first-time account creation. Required for remote setup. Use at least 24 printable ASCII characters without spaces. |
+| `REMEDIARR_CA_FILE` | Optional path to a PEM file containing your private CA certificates for integrations. |
 | `WEB_UI_DIR` | Private writable directory. Defaults to `data` in the working directory. |
 | `WEB_UI_REVIEW` | Hold reports for review. Defaults on for a fresh setup without all the primary credentials. |
 | `WEB_UI_PENDING_DAYS` | Stop tracking unconfirmed imports after 1 to 90 days. Defaults to 7. |
@@ -61,12 +80,15 @@ Generate a permanent admin token with `python -c "import secrets; print(secrets.
 | `SEARCH_ONLY` | Keep existing files, bypass blocklisting and queue cleanup, and request a search. Default off. |
 | `CLEANUP_QUEUE` | Cancel and blocklist a matching active download during replacement. Default off. Incomplete queues, ambiguous results and shared downloads are skipped. |
 
-API keys, the admin token, webhook header value, webhook shared secret, Gotify token and Apprise URLs support a `_FILE` suffix such as `RADARR_API_KEY_FILE`. File-backed values take precedence over inline environment values. Explicit dashboard saves take precedence over those deployment defaults. Additional numbered media managers remain configured through the environment.
+API keys, the setup code, webhook header value, webhook shared secret, Gotify token and Apprise URLs support a `_FILE` suffix such as `WEB_UI_SETUP_CODE_FILE`. File-backed values take precedence over inline environment values. Explicit dashboard saves take precedence over deployment defaults. Additional numbered media managers use the environment.
 
-**Webhook authentication is separate.** The admin token protects dashboard APIs only. For service-to-service requests, set `WEBHOOK_HEADER_NAME` and `WEBHOOK_HEADER_VALUE` and use the same pair on all three webhooks. With Seerr's Authorization field, use `Authorization` as the name and the full value, including any `Bearer ` prefix. Keep webhook credentials distinct from the UI token.
+**Webhook authentication is separate.** Set `WEBHOOK_HEADER_NAME` and `WEBHOOK_HEADER_VALUE` and use the same pair on all three webhooks. With Seerr's Authorization field, use `Authorization` as the name and the full value, including any `Bearer ` prefix. Never send your dashboard password or setup code as a webhook credential.
 
 ## Storage and recovery
 
+Stop Remediarr before backing up the private data directory. Restrict access to both the live files and the backup.
+
+- `web-auth.db` holds the administrator username, password hash and hashed session identifiers in SQLite. Keep this file when moving the installation. Use the [password reset command](#change-or-reset-your-password) if you lose access.
 - `web-ui.json` contains explicitly saved services and rules. API keys are stored as plaintext in this private file. Restrict its filesystem permissions and backups. Stored keys are never returned by the admin API. To restore deployment defaults, stop Remediarr and move this file out of the data directory.
 - `web-activity.json` retains up to 200 reports, including comments and media titles. It also preserves pending reviews and eligible import tracking. Active records are protected from eviction. If all 200 are active, new reports receive HTTP 503 until space is available.
 - `pending-searches.json` tracks search requests before file removal. On startup the server checks for missing media and retries only the corresponding searches. It does not repeat the deletion or queue removal. An interruption can leave an issue open for manual inspection.

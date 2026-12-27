@@ -9,10 +9,12 @@ Keep feature code inside the application. The existing webhook handlers own sear
 | Application startup and optional UI registration | `app/main.py`, `app/config.py` |
 | Incoming notifications, authentication and normalisation | `app/webhooks/router.py`, `app/webhooks/seerr_payload.py` |
 | Matching, replacement and episode groups | `app/webhooks/handlers.py`, `app/webhooks/episode_groups.py` |
-| Connection metadata and read-only probes | `app/web/services.py` |
+| Connection metadata, read-only probes and TLS | `app/web/services.py`, `app/services/http_client.py` |
 | Validation, saved settings and runtime updates | `app/web/settings.py` |
 | Review policy, transitions and reconciliation | `app/web/policy.py`, `activity.py`, `recovery.py` |
 | Durable file writes and missing-file search intents | `app/services/storage.py`, `search_journal.py` |
+| Administrator account and sessions | `app/web/accounts.py`, `app/web/auth.py` |
+| Setup wizard, account forms and API client | `app/web/static/account.js`, `session.js` |
 | Admin API and static mount | `app/web/router.py` |
 | Navigation, events and shared browser state | `app/web/static/dashboard.js`, `ui.js` |
 | Page modules | `overview.js`, `reports.js`, `connections.js`, `rules.js`, `webhooks.js` |
@@ -35,14 +37,14 @@ For example, a hypothetical optional service with an X-Api-Key status endpoint c
 ),
 ```
 
-The inspection callback receives parsed JSON. Validate the provider identity and return the version string or `None`. Raise `ValueError` for an unexpected response. Probes never forward redirects or expose response bodies. Add mock responses to `tests/test_web_services.py`. The existing provider adapter is suited to HTTP services using an API key, not arbitrary plugins supplied by browsers. Registering a card alone does not cause file changes.
+The inspection callback receives parsed JSON. Validate the provider identity and return the version string or `None`. Raise `ValueError` for an unexpected response. Probes never follow redirects or expose response bodies. Add mock responses to `tests/test_web_services.py`. Verify that testing an unsaved address leaves the running client and stored settings unchanged. Use `service_client()` from `app/services/http_client.py` so normal requests and tests share the same certificate verification settings.
 
 ## Add a page or command
 
 1. Export a view function from a module under `app/web/static/`. It should render from the current state and escape untrusted strings with `esc` from `ui.js`.
 2. Import the function into `dashboard.js` and add an entry to `pages`. That registry drives navigation, titles and hash routing. Use an existing group or supply a new group name. Add a path in `icons.js` if needed. Use the shared CSS variables and components.
-3. Use a button with `data-action` and handle the event through the delegated dispatcher. Use the shared `api` helper. Keep credentials out of HTML, browser storage and URLs. The only browser-held credential is the current admin session token.
-4. Put new management endpoints on `api` in `app/web/router.py` so bearer authentication applies. Validate inputs with a narrow Pydantic model. Return explicit public fields. Hold `runtime.lock` while changing settings or processing a report. Keep outbound network checks bounded.
+3. Use a button with `data-action` and handle the event through the delegated dispatcher. Use the shared `api` helper for same-origin requests. Dashboard writes require `X-Remediarr: 1`. The browser sends the HttpOnly session cookie automatically. Keep credentials out of URLs, rendered markup and browser storage.
+4. Put new management endpoints on `api` in `app/web/router.py` so they inherit the session check. Validate inputs with a narrow Pydantic model. Return explicit public fields. Hold `runtime.lock` while changing settings or processing a report. Keep outbound network checks bounded.
 5. Add a view test to `tests/web-ui.test.mjs` and an authenticated endpoint test to `tests/test_web_ui.py`. No bundler is needed.
 
 ## Add a replacement rule
@@ -55,7 +57,7 @@ For grouped replacements, pending keys identify a specific series, season and ep
 
 ## Run checks
 
-From the repository root, activate the virtual environment and run the following commands. Tests use fake responses and temporary data. Use a clean checkout without real credentials.
+Run the following commands from the repository root. Tests use fake responses and temporary data. Use a clean checkout without real credentials.
 
 ```sh
 python -m pip install -r requirements-dev.txt
