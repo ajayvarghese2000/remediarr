@@ -85,6 +85,13 @@ function connectionPanel(name)
     const [status, label] = connectionStatus(name);
     const button = service.configured ? "Edit" : "Connect";
     const symbol = service.configured ? "settings" : "plus";
+    let testButton = "";
+
+    if (service.configured)
+    {
+        testButton = `<button type="button" class="outline" data-action="check-service" data-name="${esc(name)}"
+            aria-label="Test ${esc(service.name)} connection">Test</button>`;
+    }
 
     return `<section class="panel connection">
         <div class="connection-top">
@@ -96,7 +103,10 @@ function connectionPanel(name)
         <div class="endpoint">${esc(service.url || "No address saved")}</div>
         <div class="between">
             <small class="${status === "offline" ? "error" : ""}">${esc(connectionResult(name))}</small>
-            <button class="outline" data-service="${esc(name)}">${icon(symbol, 16)}${button}</button>
+            <div class="actions">
+                ${testButton}
+                <button class="outline" data-service="${esc(name)}">${icon(symbol, 16)}${button}</button>
+            </div>
         </div>
     </section>`;
 }
@@ -109,7 +119,7 @@ export function connections()
 {
     const panels = Object.keys(data.services).map(connectionPanel);
 
-    return `<p class="intro">Connect Seerr and at least one of Radarr or Sonarr. Use addresses reachable from Remediarr.</p>
+    return `<p class="intro">Connect Seerr and at least one of Radarr or Sonarr. Test an HTTP or HTTPS address before saving the connection.</p>
         <div class="connection-grid">${panels.join("")}</div>
         <p class="footnote">${icon("lock", 16)}Saved API keys stay on the server. Additional Radarr and Sonarr instances use your existing environment settings.</p>`;
 }
@@ -131,15 +141,17 @@ export function serviceDialog(name)
         disableButton = `<button type="button" class="link error" data-action="disconnect" data-name="${esc(name)}">Disable</button>`;
     }
 
-    dialog(`${serviceLogo(name)} ${title}`, `<form id="service-form" data-name="${esc(name)}" class="stack">
+    dialog(`${serviceLogo(name)} ${title}`, `<form id="service-form" method="post" data-name="${esc(name)}" class="stack">
         <label>Server URL
-            <input type="url" name="url" value="${esc(service.url)}" required placeholder="http://127.0.0.1:${esc(service.port)}" autocomplete="off">
+            <input type="url" name="url" value="${esc(service.url)}" required placeholder="http://127.0.0.1:${esc(service.port)}"
+                aria-describedby="url-help" autocomplete="off" spellcheck="false" maxlength="2048">
+            <small id="url-help">Use HTTP or HTTPS, e.g. https://nas.local/${esc(name)}</small>
         </label>
         <label>API key
             <input type="password" name="key" placeholder="${placeholder}" ${service.configured ? "" : "required"} maxlength="1024" autocomplete="new-password">
         </label>
         <small>Find the key in ${title} under Settings → General. Enter it again if you change the URL.</small>
-        <p role="status" class="test-result"></p>
+        <p role="status" class="test-result">Testing won't save these settings.</p>
         <div class="actions">
             ${disableButton}
             <button type="button" class="outline" data-action="test">Test connection</button>

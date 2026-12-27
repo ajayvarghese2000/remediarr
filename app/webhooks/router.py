@@ -96,7 +96,7 @@ async def jellyseerr_webhook(
     payload = normalize_payload(body) if body is not None else None
     if payload is None:
         return {"ok": True, "detail": "ignored: not an open issue notification"}
-    if cfg.WEB_UI_TOKEN:
+    if cfg.WEB_UI_ENABLED:
         return await _record("seerr", payload)
     return await handle_jellyseerr(payload)
 
@@ -107,7 +107,7 @@ async def _import_webhook(req: Request, service: str, handler: Callable[[dict], 
     payload = await _payload(req)
     if payload is None:
         return {"ok": True, "detail": "ignored: test notification"}
-    if cfg.WEB_UI_TOKEN:
+    if cfg.WEB_UI_ENABLED:
         return await _record(service, payload)
     return await handler(payload)
 

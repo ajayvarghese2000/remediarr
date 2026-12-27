@@ -26,6 +26,7 @@ def set_status(row: dict, status: str, detail: str) -> None:
 def redact(value: str, limit: int) -> str:
     # Remove credentials before saving the report to disk.
     credentials = (
+        cfg.WEB_UI_SETUP_CODE,
         cfg.WEB_UI_TOKEN,
         cfg.WEBHOOK_HEADER_VALUE,
         cfg.WEBHOOK_SHARED_SECRET,

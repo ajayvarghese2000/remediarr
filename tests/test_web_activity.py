@@ -184,7 +184,7 @@ def test_queue_capacity_does_not_silently_drop_reviews(issue, monkeypatch):
 
 
 def test_persistent_reviews_and_restart_during_import(issue, tmp_path, monkeypatch):
-    monkeypatch.setattr(cfg, "WEB_UI_TOKEN", "private-token")
+    monkeypatch.setattr(cfg, "WEB_UI_ENABLED", True)
     monkeypatch.setattr(cfg, "WEB_UI_DIR", tmp_path)
     monkeypatch.setattr(cfg, "SEERR_API_KEY", "private-api-key")
     monkeypatch.setattr(cfg, "CONFIRM_REPLACEMENT_IMPORT", True)
@@ -211,7 +211,7 @@ def test_persistent_reviews_and_restart_during_import(issue, tmp_path, monkeypat
 
 
 def test_cannot_dispatch_without_durable_claim(issue, tmp_path, monkeypatch):
-    monkeypatch.setattr(cfg, "WEB_UI_TOKEN", "private-token")
+    monkeypatch.setattr(cfg, "WEB_UI_ENABLED", True)
     monkeypatch.setattr(cfg, "WEB_UI_DIR", tmp_path)
     activity.restore()
     ticket = _queue()

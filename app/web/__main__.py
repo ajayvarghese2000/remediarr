@@ -1,31 +1,45 @@
-"""Run the dashboard locally with python -m app.web."""
+"""Start the local dashboard or reset its administrator password."""
 
+import argparse
 import os
-import secrets
-from urllib.parse import quote
+from getpass import getpass
 
 import uvicorn
 from dotenv import load_dotenv
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Remediarr dashboard")
+    parser.add_argument(
+        "--reset-password", action="store_true", help="Reset the administrator password and exit"
+    )
+    args = parser.parse_args()
+
+    # Settings are loaded when app.config is imported.
     load_dotenv(".env")
-
-    # Keep a configured token across restarts.
-    temporary = not (os.getenv("WEB_UI_TOKEN") or os.getenv("WEB_UI_TOKEN_FILE"))
-    if temporary:
-        os.environ["WEB_UI_TOKEN"] = secrets.token_urlsafe(32)
-
-    # Settings are read when app.config is imported.
+    os.environ["WEB_UI_ENABLED"] = "true"
     from app.config import cfg
 
-    port = cfg.APP_PORT
-    url = f"http://127.0.0.1:{port}/ui/"
-    if temporary:
-        url += "#token=" + quote(cfg.WEB_UI_TOKEN, safe="")
+    if args.reset_password:
+        from app.web.accounts import AccountStore, check_password
 
-    print(f"\nOpen this link once Remediarr starts. Keep it private.\n{url}\n", flush=True)
-    uvicorn.run("app.main:app", host="127.0.0.1", port=port, proxy_headers=False)
+        store = AccountStore(cfg.WEB_UI_DIR)
+        account = store.account()
+        if not account:
+            parser.error("Create your administrator account in the setup wizard first.")
+
+        print(f"Reset password for {account.username}")
+        password = getpass("New password: ")
+        try:
+            check_password(password, getpass("Confirm password: "))
+        except ValueError as exc:
+            parser.error(str(exc))
+        store.reset(password)
+        print("Password updated. All devices have been signed out.")
+        return
+
+    print(f"\nOpen http://127.0.0.1:{cfg.APP_PORT}/ui/ in your browser.\n", flush=True)
+    uvicorn.run("app.main:app", host="127.0.0.1", port=cfg.APP_PORT, proxy_headers=False)
 
 
 if __name__ == "__main__":

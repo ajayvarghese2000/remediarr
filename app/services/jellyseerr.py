@@ -3,6 +3,7 @@ from typing import Any, Dict, Optional, List
 import httpx
 
 from app.config import env_alias
+from app.services.http_client import service_client
 
 log = logging.getLogger("remediarr")
 
@@ -23,7 +24,7 @@ _client: Optional[httpx.AsyncClient] = None
 def _client_lazy() -> httpx.AsyncClient:
     global _client
     if _client is None:
-        _client = httpx.AsyncClient(timeout=30)
+        _client = service_client(timeout=30)
     return _client
 
 def is_our_comment(text: str) -> bool:

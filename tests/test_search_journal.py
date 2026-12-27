@@ -14,7 +14,7 @@ from app.services.secrets import load_secret_files
 @pytest.fixture
 def directory(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "WEB_UI_DIR", tmp_path)
-    monkeypatch.setattr(cfg, "WEB_UI_TOKEN", "local-mock-token")
+    monkeypatch.setattr(cfg, "WEB_UI_ENABLED", True)
     monkeypatch.setattr(radarr, "trigger_search_movie", AsyncMock())
     monkeypatch.setattr(sonarr, "trigger_episode_search", AsyncMock())
     return tmp_path

@@ -8,6 +8,7 @@ import httpx
 
 from app.logging import log
 from app.services.arr_instances import ArrInstance
+from app.services.http_client import service_client
 
 _PAGE_SIZE = 500
 _MAX_QUEUE_BYTES = 2 * 1024 * 1024
@@ -123,9 +124,7 @@ async def cleanup(
     try:
         async with (
             asyncio.timeout(10),
-            httpx.AsyncClient(
-                headers=library.headers, timeout=5, follow_redirects=False, trust_env=False
-            ) as client,
+            service_client(headers=library.headers, timeout=5, trust_env=False) as client,
         ):
             async with client.stream("GET", url, params=params) as response:
                 response.raise_for_status()

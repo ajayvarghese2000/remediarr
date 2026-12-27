@@ -1,8 +1,14 @@
 import asyncio
+import shutil
+import ssl
+import subprocess
 
 import httpx
 import pytest
 
+from app.config import cfg
+from app.services import radarr
+from app.services.health import _ping_json
 from app.web.services import probe, validate_url
 
 
@@ -121,3 +127,64 @@ def test_service_mismatch(monkeypatch):
 
     _mock_http(monkeypatch, handler)
     assert not asyncio.run(probe("radarr", "https://nas", "private"))["ok"]
+
+
+def test_invalid_ca_file(monkeypatch, tmp_path):
+    certificate = tmp_path / "private.pem"
+    certificate.write_text("invalid certificate")
+    monkeypatch.setattr(cfg, "REMEDIARR_CA_FILE", str(certificate))
+    result = asyncio.run(probe("seerr", "https://localhost", "private"))
+    assert not result["ok"]
+    assert "REMEDIARR_CA_FILE" in result["message"]
+    assert "private" not in str(result)
+
+
+@pytest.mark.skipif(not shutil.which("openssl"), reason="OpenSSL is required for the TLS test")
+def test_https_with_local_ca(monkeypatch, tmp_path):
+    certificate = tmp_path / "server.pem"
+    key = tmp_path / "server.key"
+    command = ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1"]
+    command.extend(["-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1"])
+    command.extend(["-keyout", str(key), "-out", str(certificate)])
+    subprocess.run(command, capture_output=True, check=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate, key)
+
+    # Only requests with a completed TLS handshake should reach the test server.
+    requests = []
+
+    async def respond(reader, writer):
+        request = await reader.readuntil(b"\r\n\r\n")
+        requests.append(request)
+        body = b'{"appName":"Radarr","version":"6.0.2"}'
+        headers = b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n"
+        writer.write(headers + body)
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    async def check():
+        async with await asyncio.start_server(respond, "127.0.0.1", 0, ssl=context) as server:
+            url = f"https://127.0.0.1:{server.sockets[0].getsockname()[1]}/radarr"
+            monkeypatch.setattr(cfg, "REMEDIARR_CA_FILE", None)
+            failed = await probe("radarr", url, "demo")
+            assert not failed["ok"] and "Certificate" in failed["message"]
+            assert not requests
+
+            monkeypatch.setattr(cfg, "REMEDIARR_CA_FILE", str(certificate))
+            connected = await probe("radarr", url, "demo")
+            assert connected["ok"] and connected["version"] == "6.0.2"
+
+            status = url + "/api/v3/system/status"
+            headers = {"X-Api-Key": "demo"}
+            assert await _ping_json(status, headers) == (True, "200")
+            async with radarr._client_lazy() as client:
+                assert (await client.get(status, headers=headers)).status_code == 200
+
+    monkeypatch.setenv("no_proxy", "*")
+    monkeypatch.setattr(radarr, "_client", None)
+    asyncio.run(check())
+    assert len(requests) == 3
+    for request in requests:
+        assert request.startswith(b"GET /radarr/api/v3/system/status ")
+        assert b"X-Api-Key: demo\r\n" in request

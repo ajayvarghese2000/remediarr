@@ -805,6 +805,11 @@ header
     margin-left: auto;
 }
 
+.connection .actions
+{
+    margin-left: auto;
+}
+
 .connection p
 {
     margin: 15px 0 9px;
@@ -824,6 +829,7 @@ header
 .between
 {
     justify-content: space-between;
+    flex-wrap: wrap;
     margin-top: 18px;
 }
 
@@ -1101,45 +1107,6 @@ p:empty
 {
     transform: translate(-50%,0);
     opacity: 1;
-}
-
-.login
-{
-    min-height: 100dvh;
-    display: grid;
-    place-items: center;
-    padding: 20px;
-}
-
-.login-card
-{
-    width: min(100%,430px);
-    overflow: hidden;
-}
-
-.login-art
-{
-    background: #302647 url(horizon.svg) 88% center / cover;
-    padding: 55px 27px;
-}
-
-.login-art .brand
-{
-    width: max-content;
-    background: #151223b8;
-    padding: 8px 12px;
-    border-radius: 10px;
-}
-
-.login-card .stack
-{
-    padding: 28px;
-}
-
-.login h1
-{
-    font-size: 23px;
-    margin-bottom: 8px;
 }
 
 @media (max-width: 1140px)

@@ -1,0 +1,307 @@
+.account-page
+{
+    min-height: 100dvh;
+    padding: 24px 16px;
+    display: grid;
+    place-items: center;
+    background: radial-gradient(ellipse at 50% 15%, #28223d, transparent 65%);
+}
+
+.account-card
+{
+    --inset: clamp(20px, 5vw, 34px);
+    width: min(100%, 440px);
+    overflow: hidden;
+    box-shadow: 0 24px 80px #06050d66;
+}
+
+.account-card.setup
+{
+    width: min(100%, 536px);
+}
+
+.account-art
+{
+    display: flex;
+    align-items: center;
+    min-height: clamp(98px, 15dvh, 144px);
+    padding-inline: var(--inset);
+    background: linear-gradient(90deg, #19152cd9, transparent 70%), #302647 url(horizon.svg) 86% center / cover;
+}
+
+.account-art .brand
+{
+    color: white;
+    text-shadow: 0 1px 6px #100e25aa;
+}
+
+.account-body
+{
+    padding: 26px var(--inset) 30px;
+}
+
+.account-body h1
+{
+    font-size: clamp(22px, 5vw, 26px);
+    margin-bottom: 20px;
+}
+
+.account-body h1 + p
+{
+    margin-top: -11px;
+    color: var(--soft);
+}
+
+.account-body .stack, #account-form
+{
+    gap: 16px;
+}
+
+.account-body .primary
+{
+    font-size: 14px;
+    min-height: 44px;
+}
+
+.account-body input:focus, #account-form input:focus
+{
+    border-color: var(--accent);
+}
+
+.account-body label small, #account-form label small
+{
+    margin-top: 6px;
+}
+
+.remember
+{
+    width: fit-content;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    font-weight: 450;
+    color: var(--soft);
+    cursor: pointer;
+}
+
+.remember input
+{
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    cursor: pointer;
+    accent-color: var(--accent);
+}
+
+.form-error
+{
+    overflow-wrap: anywhere;
+    font-size: 13px;
+}
+
+.setup-steps
+{
+    display: flex;
+    list-style: none;
+    padding: 0;
+    margin: 0 0 24px;
+    gap: 12px;
+    font-size: 13px;
+    font-weight: 550;
+    color: var(--muted);
+}
+
+.setup-steps li
+{
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.setup-steps li:not(:last-child)
+{
+    flex: 1;
+}
+
+.setup-steps li:not(:last-child)::after
+{
+    content: "";
+    height: 1px;
+    flex: 1;
+    margin-left: 4px;
+    background: #3c394c;
+}
+
+.setup-steps span
+{
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--line);
+    font-size: 12px;
+}
+
+.setup-steps [aria-current]
+{
+    color: var(--accent);
+}
+
+.setup-steps [aria-current] span
+{
+    color: #251940;
+    background: var(--accent);
+}
+
+.setup-steps .complete span
+{
+    color: var(--mint);
+    background: #19352f;
+}
+
+.setup-list
+{
+    margin-block: 20px 24px;
+    border: 1px solid #343440;
+    border-radius: 12px;
+    background: #17171f;
+}
+
+.setup-service, .setup-summary
+{
+    display: flex;
+    width: 100%;
+    gap: 14px;
+    padding: 14px 16px;
+    justify-content: flex-start;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+.setup-list > * + *
+{
+    border-top: 1px solid var(--line);
+}
+
+.setup-list > :first-child
+{
+    border-top-left-radius: inherit;
+    border-top-right-radius: inherit;
+}
+
+.setup-list > :last-child
+{
+    border-bottom-left-radius: inherit;
+    border-bottom-right-radius: inherit;
+}
+
+.setup-service:hover
+{
+    background: #262332;
+}
+
+.setup-service span:last-child
+{
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    font-size: 13px;
+}
+
+.setup-summary .icon
+{
+    margin-top: 1px;
+    color: var(--accent);
+}
+
+.setup-list small
+{
+    margin-top: 3px;
+}
+
+.setup-list small:empty
+{
+    display: none;
+}
+
+@media (max-width: 540px), (max-height: 740px)
+{
+    .account-page
+    {
+        padding: 14px 12px;
+    }
+
+    .account-body
+    {
+        padding-block: 20px;
+    }
+
+    .account-art
+    {
+        min-height: 90px;
+    }
+
+    .account-body .stack
+    {
+        gap: 13px;
+    }
+
+    .setup-steps
+    {
+        font-size: 12px;
+        gap: 6px;
+        margin-bottom: 18px;
+    }
+
+    .setup-steps li
+    {
+        gap: 5px;
+    }
+
+    .setup-steps span
+    {
+        width: 21px;
+        height: 21px;
+    }
+
+    .setup-service, .setup-summary
+    {
+        padding: 12px;
+        gap: 10px;
+    }
+}
+
+@media (max-width: 540px)
+{
+    .account-page input, #account-form input
+    {
+        font-size: 16px;
+    }
+}
+
+@media (max-width: 380px)
+{
+    .setup-steps li
+    {
+        flex-direction: column;
+    }
+
+    .setup-steps li:last-child
+    {
+        flex: 1;
+    }
+
+    .setup-steps li:not(:last-child)::after
+    {
+        display: none;
+    }
+
+    .setup-service span:last-child .icon
+    {
+        display: none;
+    }
+}

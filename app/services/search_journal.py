@@ -36,7 +36,7 @@ def prepare(
     season: int | None = None,
 ) -> None:
     """Record the search before deletion. A failed write must stop the caller."""
-    if not cfg.WEB_UI_TOKEN:
+    if not cfg.WEB_UI_ENABLED:
         return
 
     records = _read()
@@ -62,7 +62,7 @@ def accepted(
     season: tuple[int, int] | None = None,
 ) -> None:
     """Clear only searches covered by the accepted command."""
-    if not cfg.WEB_UI_TOKEN or not _path().exists():
+    if not cfg.WEB_UI_ENABLED or not _path().exists():
         return
 
     completed = set(episodes or [])
@@ -122,7 +122,7 @@ async def _retry(record: dict) -> bool:
 
 async def recover() -> None:
     """Retry pending searches without replaying the original webhook."""
-    if not cfg.WEB_UI_TOKEN or not _path().exists():
+    if not cfg.WEB_UI_ENABLED or not _path().exists():
         return
 
     remaining = []

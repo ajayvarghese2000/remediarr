@@ -66,7 +66,7 @@ export function webhooks()
     return `<div class="stack settings">
         <div class="callout">
             ${icon("shield")}
-            <span>${header} ${data.security.signature ? "Seerr must also sign its requests." : ""} Never use the admin token as a webhook credential.</span>
+            <span>${header} ${data.security.signature ? "Seerr must also sign its requests." : ""} Keep webhook credentials separate from your dashboard password and setup code.</span>
         </div>
         <section class="panel">
             <div class="panel-heading">${serviceLogo("seerr")}<h2>Seerr reports</h2></div>

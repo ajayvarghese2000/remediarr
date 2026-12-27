@@ -6,6 +6,7 @@ from app.services import arr_history as H
 from app.services import search_journal
 from app.config import cfg
 from app.services import arr_instances as I
+from app.services.http_client import service_client
 
 log = logging.getLogger("remediarr")
 
@@ -40,7 +41,7 @@ def _client_lazy() -> httpx.AsyncClient:
     # is safe (base URL/headers are always passed per-request).
     global _client
     if _client is None:
-        _client = httpx.AsyncClient(timeout=_instance(0).timeout)
+        _client = service_client(timeout=_instance(0).timeout)
     return _client
 
 async def get_movie_by_tmdb(tmdb: int, instance: int = 0) -> Optional[Dict[str, Any]]:

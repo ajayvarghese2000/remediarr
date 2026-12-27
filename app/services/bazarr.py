@@ -2,6 +2,7 @@ import logging
 from typing import Any, Dict, Optional
 import httpx
 from app.config import cfg
+from app.services.http_client import service_client
 
 log = logging.getLogger("remediarr")
 
@@ -31,7 +32,7 @@ _client: Optional[httpx.AsyncClient] = None
 def _client_lazy() -> httpx.AsyncClient:
     global _client
     if _client is None:
-        _client = httpx.AsyncClient(timeout=TIMEOUT)
+        _client = service_client(timeout=TIMEOUT)
     return _client
 
 async def get_series_by_tvdb(tvdb: int) -> Optional[Dict[str, Any]]:

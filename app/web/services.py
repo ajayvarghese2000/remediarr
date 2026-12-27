@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import json
 import re
+import ssl
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -12,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.services import bazarr, jellyseerr, radarr, sonarr
+from app.services.http_client import CertificateFileError, service_client
 
 
 @dataclass(frozen=True)
@@ -126,6 +128,18 @@ def _version(service: str, data: dict, key: str) -> str | None:
     return None
 
 
+def _connection_error(error: httpx.ConnectError) -> str:
+    # HTTPX wraps the TLS error in a transport exception.
+    cause: BaseException | None = error
+    while cause is not None:
+        if isinstance(cause, ssl.SSLCertVerificationError):
+            return "Certificate verification failed. Check the hostname and the issuing CA."
+        if isinstance(cause, ssl.SSLError):
+            return "TLS handshake failed. Check the HTTPS address and port."
+        cause = cause.__cause__ or cause.__context__
+    return "Connection failed. Check the address and port."
+
+
 async def probe(service: str, url: str, key: str) -> dict:
     """Check an authenticated endpoint without changing the running clients."""
     result = {"ok": False, "message": "", "ms": None, "version": None}
@@ -140,14 +154,13 @@ async def probe(service: str, url: str, key: str) -> dict:
 
     start = time.monotonic()
     try:
-        async with (
-            asyncio.timeout(6),
-            httpx.AsyncClient(timeout=4, follow_redirects=False, trust_env=False) as client,
-        ):
+        async with asyncio.timeout(6), service_client(timeout=4, trust_env=False) as client:
             async with client.stream("GET", endpoint, headers={"X-Api-Key": key}) as response:
                 result["ms"] = round((time.monotonic() - start) * 1000)
                 if response.status_code in (401, 403):
                     return {**result, "message": "Access denied. Check the API key."}
+                if response.is_redirect:
+                    return {**result, "message": "Redirected. Enter the final HTTP or HTTPS URL."}
                 if response.status_code != 200:
                     return {**result, "message": f"HTTP {response.status_code}. Check the base URL."}
                 body = bytearray()
@@ -160,6 +173,10 @@ async def probe(service: str, url: str, key: str) -> dict:
                 )
     except (TimeoutError, httpx.TimeoutException):
         result["message"] = "Connection timed out."
+    except CertificateFileError as exc:
+        result["message"] = str(exc)
+    except httpx.ConnectError as exc:
+        result["message"] = _connection_error(exc)
     except (httpx.HTTPError, httpx.InvalidURL):
         result["message"] = "Connection failed. Check the address and TLS settings."
     except (ValueError, KeyError, TypeError, RecursionError):

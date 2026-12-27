@@ -552,7 +552,7 @@ async def _tv_episode_from_payload(payload: Dict[str, Any], instance: int = 0) -
 
     # Require explicit scopes for UI reports, confirmed replacements and search-only mode.
     # Do not turn a whole-show report into a season job based on current files.
-    if ((cfg.WEB_UI_TOKEN or cfg.CONFIRM_REPLACEMENT_IMPORT or cfg.SEARCH_ONLY) and season in (None, 0)
+    if ((cfg.WEB_UI_ENABLED or cfg.CONFIRM_REPLACEMENT_IMPORT or cfg.SEARCH_ONLY) and season in (None, 0)
             and (all_episodes_in_season or episode is None)):
         raise AllSeasonsAmbiguousError(None, series.get("title") or f"Series {series['id']}")
 

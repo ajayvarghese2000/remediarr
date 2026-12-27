@@ -17,7 +17,7 @@ from app.webhooks.seerr_payload import enrich_issue, normalize_payload
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setattr(cfg, "WEB_UI_TOKEN", "test-only-web-ui-token")
+    monkeypatch.setattr(cfg, "WEB_UI_ENABLED", True)
     monkeypatch.setattr(cfg, "WEBHOOK_HEADER_NAME", None)
     monkeypatch.setattr(cfg, "WEBHOOK_SHARED_SECRET", None)
     monkeypatch.setattr(router, "_record", AsyncMock(return_value={"ok": True}))

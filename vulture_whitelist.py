@@ -28,3 +28,10 @@ check_url
 SEERR_CLOSE_ISSUES
 SEERR_COMMENT_ON_ACTION
 REMEDIARR_ISSUE_COOLDOWN_SEC
+
+# Account routes and SQLite connection settings
+create_admin
+sign_in
+sign_out
+update_account
+row_factory

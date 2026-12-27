@@ -142,7 +142,7 @@ def test_search_only_movie_bypasses_subtitle_deletion(monkeypatch):
 
 def test_whole_show_never_triggers_ui_deletion(monkeypatch):
     monkeypatch.setattr(H.cfg, "CONFIRM_REPLACEMENT_IMPORT", False)
-    monkeypatch.setattr(H.cfg, "WEB_UI_TOKEN", "enabled")
+    monkeypatch.setattr(H.cfg, "WEB_UI_ENABLED", True)
     assert _report(8, season=0)["detail"].startswith("ignored")
     H.S.delete_all_episodefiles_for_season.assert_not_awaited()
     H.S.trigger_season_search.assert_not_awaited()

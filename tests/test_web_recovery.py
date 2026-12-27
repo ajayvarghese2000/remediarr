@@ -22,7 +22,7 @@ def _event(offset=0, **values):
 
 @pytest.fixture
 def report(monkeypatch, tmp_path):
-    monkeypatch.setattr(cfg, "WEB_UI_TOKEN", "local-test-token")
+    monkeypatch.setattr(cfg, "WEB_UI_ENABLED", True)
     monkeypatch.setattr(cfg, "WEB_UI_DIR", tmp_path)
     monkeypatch.setattr(cfg, "WEB_UI_PENDING_DAYS", 7)
     monkeypatch.setattr(cfg, "CONFIRM_REPLACEMENT_IMPORT", True)

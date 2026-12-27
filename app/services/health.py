@@ -3,16 +3,15 @@ from __future__ import annotations
 import asyncio
 from typing import Dict, Tuple
 
-import httpx
-
 from app.config import cfg
 from app.logging import log
 from app.services import sonarr, radarr
+from app.services.http_client import service_client
 
 
 async def _ping_json(url: str, headers: dict) -> Tuple[bool, str]:
     try:
-        async with httpx.AsyncClient(timeout=10) as c:
+        async with service_client(timeout=10) as c:
             r = await c.get(url, headers=headers)
             ok = r.status_code == 200
             return ok, f"{r.status_code}"
@@ -68,7 +67,7 @@ async def sonarr_ok() -> Dict[str, Tuple[bool, str]]:
     SONARR_URL_1 -> "sonarr_1", ...)."""
     results: Dict[str, Tuple[bool, str]] = {}
     for index, inst in sonarr.instances().items():
-        if cfg.WEB_UI_TOKEN and not inst.headers:
+        if cfg.WEB_UI_ENABLED and not inst.headers:
             results[_label("sonarr", index)] = True, "disabled"
             continue
         async def _check(inst=inst):
@@ -82,7 +81,7 @@ async def radarr_ok() -> Dict[str, Tuple[bool, str]]:
     """Health-check every configured Radarr instance. Same shape as sonarr_ok()."""
     results: Dict[str, Tuple[bool, str]] = {}
     for index, inst in radarr.instances().items():
-        if cfg.WEB_UI_TOKEN and not inst.headers:
+        if cfg.WEB_UI_ENABLED and not inst.headers:
             results[_label("radarr", index)] = True, "disabled"
             continue
         async def _check(inst=inst):
@@ -104,7 +103,7 @@ async def bazarr_ok() -> Tuple[bool, str]:
 
         # First try system/status
         try:
-            async with httpx.AsyncClient(timeout=10) as c:
+            async with service_client(timeout=10) as c:
                 r = await c.get(url, headers=headers)
                 if r.status_code == 200:
                     return True, f"{r.status_code}"

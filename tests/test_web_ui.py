@@ -12,12 +12,12 @@ from fastapi.testclient import TestClient
 
 from app.config import _load_settings, cfg
 from app.services import radarr
-from app.web import activity, router, services, settings
+from app.web import accounts, activity, router, services, settings
 from app.webhooks import handlers
 from app.webhooks.router import router as webhooks
 
 TOKEN = "admin-test-token-not-a-real-secret"
-AUTH = {"Authorization": f"Bearer {TOKEN}"}
+HEADERS = {"X-Remediarr": "1"}
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -47,7 +47,10 @@ assert client.get("/").json()["ok"] is True
 if "WEB_UI_TOKEN" in os.environ:
     token = os.environ["WEB_UI_TOKEN"]
     assert client.get("/ui/").status_code == 200
-    state = client.get("/ui/api/state", headers={"Authorization": "Bearer " + token}).json()
+    assert client.get("/ui/api/state", headers={"Authorization": "Bearer " + token}).status_code == 401
+    setup = {"username": "test", "password": "example password", "confirm": "example password", "setup_code": token}
+    assert client.post("/ui/api/auth/setup", json=setup, headers={"X-Remediarr": "1"}).status_code == 200
+    state = client.get("/ui/api/state").json()
     assert not state["ready"] and state["rules"]["review"]
     assert client.post("/webhook/jellyseerr", json={"issue_id": 42}).status_code == 503
 else:
@@ -71,7 +74,9 @@ def test_short_admin_token_fails_closed(tmp_path, monkeypatch):
 
 @pytest.fixture
 def client(monkeypatch, tmp_path):
-    monkeypatch.setattr(cfg, "WEB_UI_TOKEN", TOKEN)
+    monkeypatch.setattr(cfg, "WEB_UI_ENABLED", True)
+    monkeypatch.setattr(cfg, "WEB_UI_SETUP_CODE", TOKEN)
+    monkeypatch.setattr(accounts, "PASSWORD_ROUNDS", 1000)
     monkeypatch.setattr(cfg, "WEB_UI_DIR", tmp_path)
     monkeypatch.setattr(cfg, "RADARR_URL", "http://radarr")
     monkeypatch.setattr(cfg, "RADARR_API_KEY", "original-secret")
@@ -81,7 +86,14 @@ def client(monkeypatch, tmp_path):
     app = FastAPI()
     app.include_router(webhooks)
     router.install(app)
-    with TestClient(app, headers=AUTH) as c:
+    with TestClient(app, headers=HEADERS) as c:
+        setup = {
+            "username": "test",
+            "password": "example password",
+            "confirm": "example password",
+            "setup_code": TOKEN,
+        }
+        assert c.post("/ui/api/auth/setup", json=setup).status_code == 200
         yield c
 
 
@@ -90,7 +102,7 @@ def test_ui_auth_and_redaction(client):
     assert state.status_code == 200
     assert "no-store" in state.headers["cache-control"]
     assert "original-secret" not in state.text and TOKEN not in state.text
-    client.headers.clear()
+    client.cookies.clear()
     assert client.get("/ui/api/state").status_code == 401
     assert client.post("/ui/api/reports/ticket/approve").status_code == 401
     assert (
@@ -215,7 +227,7 @@ def test_static_assets_do_not_depend_on_os_mime_types(client, monkeypatch, asset
 
 
 @pytest.mark.parametrize("permanent", [False, True])
-def test_launcher_is_local_and_keeps_permanent_token_private(tmp_path, permanent):
+def test_launcher_is_local_and_prints_a_plain_url(tmp_path, permanent):
     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ}
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
     if permanent:
@@ -238,8 +250,8 @@ run.assert_called_once_with("app.main:app", host="127.0.0.1", port=8189, proxy_h
 assert "http://127.0.0.1:8189/ui/" in text.getvalue()
 if permanent:
     assert permanent not in text.getvalue()
-else:
-    assert "#token=" + os.environ["WEB_UI_TOKEN"] in text.getvalue()
+assert "#token=" not in text.getvalue()
+assert os.environ["WEB_UI_ENABLED"] == "true"
 """,
         ],
         cwd=tmp_path,
@@ -247,3 +259,22 @@ else:
         check=True,
         timeout=30,
     )
+
+
+def test_setup_code_file_and_legacy_settings(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "setup.txt"
+    path.write_text(TOKEN + "\n")
+    monkeypatch.setenv("WEB_UI_ENABLED", "true")
+    monkeypatch.setenv("WEB_UI_SETUP_CODE", "overridden")
+    monkeypatch.setenv("WEB_UI_SETUP_CODE_FILE", str(path))
+    settings = _load_settings()
+    assert settings.WEB_UI_ENABLED and settings.WEB_UI_SETUP_CODE == TOKEN
+    assert TOKEN not in str(settings) and TOKEN not in str(settings.model_dump())
+
+
+def test_headless_setting_disables_legacy_token(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("WEB_UI_TOKEN", TOKEN)
+    monkeypatch.setenv("WEB_UI_ENABLED", "false")
+    assert not _load_settings().WEB_UI_ENABLED

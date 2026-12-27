@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from dotenv import dotenv_values, load_dotenv
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, TypeAdapter
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.services.secrets import load_secret_files
@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     APP_PORT: int = 8189
 
     # Management routes are absent unless explicitly enabled.
+    WEB_UI_ENABLED: bool = False
+    WEB_UI_SETUP_CODE: Optional[str] = Field(default=None, repr=False, exclude=True)
     WEB_UI_TOKEN: Optional[str] = Field(default=None, repr=False, exclude=True)
     WEB_UI_DIR: Path = Path("data")
     WEB_UI_REVIEW: bool = False
@@ -81,6 +83,7 @@ class Settings(BaseSettings):
     WEBHOOK_HEADER_VALUE: Optional[str] = None
 
     # ===== Integrations =====
+    REMEDIARR_CA_FILE: Optional[str] = None
     SONARR_URL: str
     SONARR_API_KEY: str
     SONARR_HTTP_TIMEOUT: int = 60
@@ -165,12 +168,28 @@ class Settings(BaseSettings):
 def _load_settings() -> Settings:
     # The service clients and keyword lists also read os.environ directly.
     local = dotenv_values(".env")
-    if any(os.getenv(k, local.get(k)) for k in ("WEB_UI_TOKEN", "WEB_UI_TOKEN_FILE")):
+    web_keys = (
+        "WEB_UI_ENABLED",
+        "WEB_UI_SETUP_CODE",
+        "WEB_UI_SETUP_CODE_FILE",
+        "WEB_UI_TOKEN",
+        "WEB_UI_TOKEN_FILE",
+    )
+    has_web_config = any(key in os.environ or key in local for key in web_keys)
+    if has_web_config:
         load_dotenv(".env")
     load_secret_files()
-    token = os.getenv("WEB_UI_TOKEN")
-    if not token:
-        return Settings()
+
+    # Older installations used the admin token to enable the dashboard.
+    legacy = os.getenv("WEB_UI_TOKEN")
+    enabled = TypeAdapter(bool).validate_python(os.getenv("WEB_UI_ENABLED", bool(legacy)))
+    if not enabled:
+        return Settings(_env_file=None) if has_web_config else Settings()
+
+    code = os.getenv("WEB_UI_SETUP_CODE") or legacy
+    if code and (len(code) < 24 or not code.isascii() or not code.isprintable() or " " in code):
+        name = "WEB_UI_SETUP_CODE" if os.getenv("WEB_UI_SETUP_CODE") else "WEB_UI_TOKEN"
+        raise RuntimeError(f"{name} must contain at least 24 printable ASCII characters without spaces.")
 
     try:
         allowed = sorted({int(x) for x in os.getenv("ISSUE_TYPES", "1,2,3,4").split(",")})
@@ -178,12 +197,14 @@ def _load_settings() -> Settings:
             raise ValueError
     except ValueError:
         raise RuntimeError("ISSUE_TYPES must be a comma-separated list from 1 to 4.") from None
-    if len(token) < 24 or not token.isascii() or not token.isprintable() or " " in token:
-        raise RuntimeError("WEB_UI_TOKEN must contain at least 24 printable ASCII characters without spaces.")
 
     # Permit an unconfigured start only in UI mode. Webhooks stay gated until
     # Seerr and at least one media manager have credentials.
-    defaults = {"ISSUE_TYPES": ",".join(map(str, allowed))}
+    defaults = {
+        "WEB_UI_ENABLED": enabled,
+        "WEB_UI_SETUP_CODE": code,
+        "ISSUE_TYPES": ",".join(map(str, allowed)),
+    }
     for service in ("SEERR", "SONARR", "RADARR"):
         for field in ("URL", "API_KEY"):
             name = f"{service}_{field}"

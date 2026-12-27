@@ -12,7 +12,7 @@ from app.webhooks.router import router as jellyseerr_router
 app = FastAPI(title=cfg.APP_NAME, version=cfg.VERSION)
 app.include_router(jellyseerr_router)
 
-if cfg.WEB_UI_TOKEN:
+if cfg.WEB_UI_ENABLED:
     from app.services import search_journal
     from app.web import activity, settings
     from app.web.runtime import lock
@@ -56,13 +56,13 @@ async def health_detailed():
 @app.on_event("startup")
 async def on_startup():
     log.info("%s v%s starting on %s:%s", cfg.APP_NAME, cfg.VERSION, cfg.APP_HOST, cfg.APP_PORT)
-    if cfg.WEB_UI_TOKEN and not settings.ready():
+    if cfg.WEB_UI_ENABLED and not settings.ready():
         log.info("Finish configuring Remediarr in /ui/ before sending webhooks.")
         return
     s_results = await sonarr_ok()
     r_results = await radarr_ok()
     b_ok, b_detail = await bazarr_ok()
-    if cfg.WEB_UI_TOKEN:
+    if cfg.WEB_UI_ENABLED:
         async with lock:
             await search_journal.recover()
             await activity.reconcile()

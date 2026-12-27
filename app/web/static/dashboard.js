@@ -3,7 +3,9 @@
  */
 
 import { icon } from "./icons.js";
-import { $, ago, checks, data, esc, filters, modal, notice, shell, update } from "./ui.js";
+import { $, ago, checks, data, dialog, esc, filters, modal, notice, shell, update } from "./ui.js";
+import { accountForm, brand, login, setupAccount, setupFinish, setupServices, setupBlocked } from "./account.js";
+import { api, submitAccount } from "./session.js";
 import { overview } from "./overview.js";
 import { reports, reportDialog, reportList } from "./reports.js";
 import { connections, serviceDialog } from "./connections.js";
@@ -11,7 +13,6 @@ import { rules, readRules } from "./rules.js";
 import { webhooks } from "./webhooks.js";
 
 const REFRESH_INTERVAL_MS = 15000;
-const TOKEN_KEY = "remediarr.token";
 
 const pages =
 {
@@ -23,72 +24,11 @@ const pages =
     webhooks: { title: "Webhooks",     view: webhooks,    group: "Configuration" }
 };
 
-let token = readToken();
+let generation = 0;
 let lastUpdated;
 let refreshing = false;
 let queuedRefresh = false;
-
-/**
- * @brief Read the admin token for this tab.
- * @return {string} Token from the launcher link or the current tab.
- */
-function readToken()
-{
-    const params = new URLSearchParams(location.hash.slice(1));
-
-    if (params.has("token"))
-    {
-        // Remove the token before the user can copy the dashboard URL.
-        history.replaceState(null, "", location.pathname);
-        return params.get("token");
-    }
-
-    return sessionStorage.getItem(TOKEN_KEY) || "";
-}
-
-/**
- * @brief Send an authenticated dashboard request.
- * @param {string} path Endpoint relative to /ui/api/.
- * @param {object} [body] JSON request body.
- * @param {string} [method] HTTP method.
- * @return {Promise<object>} Decoded server response.
- */
-async function api(path, body, method = body === undefined ? "GET" : "POST")
-{
-    const requestToken = token;
-    const response = await fetch("api/" + path,
-    {
-        method,
-        headers:
-        {
-            "Authorization": "Bearer " + requestToken,
-            "Content-Type": "application/json"
-        },
-        body: JSON.stringify(body),
-        cache: "no-store",
-        redirect: "error"
-    });
-
-    if (response.status === 401)
-    {
-        if (requestToken === token)
-        {
-            signIn("The admin token is invalid or has changed.");
-        }
-        throw new Error("Sign in to continue.");
-    }
-
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok)
-    {
-        const message = typeof result.detail === "string" ? result.detail : "The request failed. Check the server logs.";
-        const error = new Error(message);
-        error.code = response.status;
-        throw error;
-    }
-
-    return result;
-}
+let showSummary = false;
 
 /**
  * @brief Match the URL fragment to a registered page.
@@ -101,23 +41,16 @@ function page()
 }
 
 /**
- * @brief Build the Remediarr logo.
- * @return {string} Logo and application name.
- */
-function brand()
-{
-    return '<div class="brand"><img src="static/mark.svg" width="32" height="32" alt="">Remediarr</div>';
-}
-
-/**
- * @brief Clear the current session and display the login form.
- * @param {string} error Optional sign-in error.
+ * @brief Clear private data and invalidate outstanding view updates.
+ * @param {string} message Reason for requesting a new sign in.
  * @return {void}
  */
-function signIn(error = "")
+function signIn(message = "")
 {
-    token = "";
-    sessionStorage.removeItem(TOKEN_KEY);
+    generation++;
+    showSummary = false;
+    queuedRefresh = false;
+    resetFilters();
     update(null);
     for (const name of Object.keys(checks))
     {
@@ -125,21 +58,45 @@ function signIn(error = "")
     }
 
     modal.close();
-    shell.innerHTML = `
-        <main class="login">
-            <section class="panel login-card">
-                <div class="login-art">${brand()}</div>
-                <form id="login-form" class="stack">
-                    <div>
-                        <h1>Admin sign in</h1>
-                        <p>Enter the token set in WEB_UI_TOKEN or open the private link printed at startup.</p>
-                    </div>
-                    <label>Admin token<input type="password" name="token" required autocomplete="current-password" autofocus></label>
-                    <p class="error" role="alert">${esc(error)}</p>
-                    <button class="primary">Sign in ${icon("arrow")}</button>
-                </form>
-            </section>
-        </main>`;
+    $("#notice").className = "";
+    document.title = "Sign in · Remediarr";
+    shell.innerHTML = login();
+    $(".form-error").textContent = message;
+}
+
+/**
+ * @brief Resume setup or restore the dashboard from a valid session.
+ * @return {Promise<void>}
+ */
+async function start()
+{
+    // Discard old launcher links on upgrade.
+    if (location.hash.startsWith("#token="))
+    {
+        history.replaceState(null, "", location.pathname);
+    }
+
+    try
+    {
+        const status = await api("auth/status");
+        if (status.setup)
+        {
+            document.title = "Set up Remediarr";
+            shell.innerHTML = status.local_only ? setupBlocked() : setupAccount(status.code_required);
+        }
+        else if (status.authenticated)
+        {
+            await refresh();
+        }
+        else
+        {
+            signIn();
+        }
+    }
+    catch (error)
+    {
+        signIn(error.message);
+    }
 }
 
 /**
@@ -178,6 +135,13 @@ function layout()
         return;
     }
 
+    if (!data.setup_complete)
+    {
+        document.title = "Set up Remediarr";
+        shell.innerHTML = showSummary ? setupFinish() : setupServices();
+        return;
+    }
+
     const key = page();
     const title = pages[key].title;
     const controls = key === "rules"
@@ -192,6 +156,7 @@ function layout()
                 <nav>${navigation(key)}</nav>
                 <footer>
                     <a href="https://github.com/sbcrumb/remediarr" target="_blank" rel="noopener noreferrer">GitHub ${icon("external", 16)}</a>
+                    <button data-action="account">${icon("shield", 17)} Account</button>
                     <button data-action="logout">${icon("logout", 17)} Sign out</button>
                     <div class="version"><span class="dot"></span>Remediarr v${esc(data.version)}</div>
                 </footer>
@@ -251,11 +216,11 @@ async function checkService(name)
         return;
     }
 
-    const activeToken = token;
+    const requestGeneration = generation;
     const result = await api(`services/${name}/test`, { url: service.url });
 
     // The service address may have changed during the request.
-    if (token === activeToken && data?.services[name]?.url === service.url)
+    if (generation === requestGeneration && data?.services[name]?.url === service.url)
     {
         checks[name] = result;
     }
@@ -268,10 +233,6 @@ async function checkService(name)
  */
 async function refresh(probe = true)
 {
-    if (!token)
-    {
-        return;
-    }
     if (refreshing)
     {
         // A save can complete while the previous checks are still running.
@@ -280,7 +241,7 @@ async function refresh(probe = true)
     }
 
     refreshing = true;
-    const activeToken = token;
+    const requestGeneration = generation;
     const button = $('[data-action="refresh"]');
     if (button)
     {
@@ -290,7 +251,7 @@ async function refresh(probe = true)
     try
     {
         const state = await api("state");
-        if (activeToken !== token)
+        if (requestGeneration !== generation)
         {
             return;
         }
@@ -299,10 +260,10 @@ async function refresh(probe = true)
         const changed = firstLoad || JSON.stringify(state) !== JSON.stringify(data);
         update(state);
         lastUpdated = Date.now() / 1000;
-        sessionStorage.setItem(TOKEN_KEY, token);
 
         // Keep unsaved form values and open reports intact.
-        if (firstLoad || (!modal.open && page() !== "rules" && (changed || probe)))
+        const editing = modal.open || page() === "rules";
+        if (firstLoad || !state.setup_complete || !$("#view") || (!editing && (changed || probe)))
         {
             layout();
         }
@@ -311,11 +272,12 @@ async function refresh(probe = true)
             updateTimes();
         }
 
-        if (probe)
+        if (probe && state.setup_complete)
         {
             await Promise.all(Object.keys(data.services).map(checkService));
 
-            if (data && !modal.open && (page() === "overview" || page() === "services"))
+            const showChecks = page() === "overview" || page() === "services";
+            if (requestGeneration === generation && data?.setup_complete && !modal.open && showChecks)
             {
                 paint();
             }
@@ -323,11 +285,11 @@ async function refresh(probe = true)
     }
     catch (error)
     {
-        if (activeToken !== token)
+        if (requestGeneration !== generation)
         {
             return;
         }
-        if (data)
+        if (data && error.code !== 401)
         {
             notice(error.message, true);
         }
@@ -374,6 +336,17 @@ async function run(button, operation)
     }
     catch (error)
     {
+        if (error.code === 401 && data)
+        {
+            signIn(error.message);
+            return;
+        }
+        if (error.code === 409 && $("#setup-form"))
+        {
+            signIn(error.message);
+            return;
+        }
+
         // A stale review must be reopened with the new action.
         if (error.code === 409 && modal.querySelector("[data-id]"))
         {
@@ -381,7 +354,7 @@ async function run(button, operation)
             await refresh(false);
         }
 
-        const output = modal.open && modal.querySelector(".test-result, .error[role=alert]");
+        const output = modal.open ? modal.querySelector(".test-result, .error[role=alert]") : $(".form-error");
         if (output)
         {
             output.textContent = error.message;
@@ -402,6 +375,17 @@ async function run(button, operation)
 }
 
 /**
+ * @brief Check that a result still belongs to the current draft.
+ * @param {HTMLFormElement} form Connection details.
+ * @param {object} values Submitted URL and key.
+ * @return {boolean} True if both fields are unchanged.
+ */
+function matchesDraft(form, values)
+{
+    return form.isConnected && form.elements.url.value.trim() === values.url && form.elements.key.value === values.key;
+}
+
+/**
  * @brief Test or save the selected service.
  * @param {HTMLFormElement} form Connection details.
  * @param {boolean} test Check credentials without saving.
@@ -418,10 +402,24 @@ async function saveService(form, test)
     output.textContent = test ? "Testing connection…" : "Saving…";
 
     const action = test ? "test" : "save";
-    const result = await api(`services/${name}/${action}`, values);
+    let result;
+    try
+    {
+        result = await api("services/" + name + "/" + action, values);
+    }
+    catch (error)
+    {
+        // A test can finish after the user has edited or closed the form.
+        if (error.code === 401 || !test || matchesDraft(form, values))
+        {
+            throw error;
+        }
+        return;
+    }
+
     if (test)
     {
-        if (!form.isConnected || form.url.value.trim() !== values.url || form.key.value !== values.key)
+        if (!matchesDraft(form, values))
         {
             return;
         }
@@ -430,6 +428,10 @@ async function saveService(form, test)
         return;
     }
 
+    if (!data)
+    {
+        return;
+    }
     if (form.isConnected)
     {
         modal.close();
@@ -519,7 +521,40 @@ async function handleAction(options)
             break;
         }
 
+        case "account":
+            dialog("Account", accountForm(data.username));
+            break;
+
+        case "setup-next":
+        case "setup-back":
+            showSummary = action === "setup-next";
+            layout();
+            window.scrollTo(0, 0);
+            break;
+
+        case "setup-skip":
+        case "setup-done":
+            await api("auth/complete", {});
+            showSummary = false;
+            update(null);
+            await refresh();
+            break;
+
+        case "check-service":
+            await checkService(name);
+            if (data && checks[name])
+            {
+                const result = checks[name];
+                notice(data.services[name].name + " · " + result.message, !result.ok);
+                if (page() === "services")
+                {
+                    paint();
+                }
+            }
+            break;
+
         case "logout":
+            await api("auth/logout", {});
             signIn();
             break;
 
@@ -610,8 +645,21 @@ document.addEventListener("submit", event =>
         switch (form.id)
         {
             case "login-form":
-                token = form.elements.token.value.trim();
-                await refresh();
+            case "setup-form":
+            case "account-form":
+                form.querySelector(".form-error").textContent = "";
+                await submitAccount(form);
+                form.reset();
+                if (form.id === "account-form")
+                {
+                    signIn();
+                    notice("Account updated. Sign in again.");
+                }
+                else
+                {
+                    generation++;
+                    await refresh();
+                }
                 break;
 
             case "service-form":
@@ -678,7 +726,7 @@ modal.addEventListener("close", () => modal.replaceChildren());
 
 setInterval(() =>
 {
-    if (!data || document.hidden || modal.open || page() === "rules")
+    if (!data?.setup_complete || document.hidden || modal.open || page() === "rules")
     {
         return;
     }
@@ -689,11 +737,4 @@ setInterval(() =>
     }
 }, REFRESH_INTERVAL_MS);
 
-if (token)
-{
-    refresh();
-}
-else
-{
-    signIn();
-}
+start();

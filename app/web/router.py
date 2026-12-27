@@ -1,6 +1,5 @@
 """Optional admin UI on the existing FastAPI application."""
 
-import secrets
 from pathlib import Path
 from typing import Literal
 
@@ -11,7 +10,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import cfg
-from app.web import activity, services, settings
+from app.web import activity, auth, services, settings
+from app.web.accounts import Account, AccountStore
 from app.web.runtime import lock
 from app.webhooks import handlers
 
@@ -21,19 +21,18 @@ STATIC = Path(__file__).with_name("static")
 ASSET_TYPES = {".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
 
 
-def _authorize(request: Request) -> None:
-    token = cfg.WEB_UI_TOKEN
-    header = request.headers.get("authorization", "")
-    if not token or not secrets.compare_digest(header.encode(), f"Bearer {token}".encode()):
-        raise HTTPException(401, "Enter a valid admin token.")
-
-
-api = APIRouter(prefix="/ui/api", dependencies=[Depends(_authorize)], include_in_schema=False)
+api = APIRouter(
+    prefix="/ui/api",
+    dependencies=[Depends(auth.require_session), Depends(auth.check_request)],
+    include_in_schema=False,
+)
 
 
 @api.get("/state")
-async def state():
+async def state(account: Account = Depends(auth.require_session)):
     return {
+        "username": account.username,
+        "setup_complete": account.complete,
         "version": cfg.VERSION,
         "ready": settings.ready(),
         "services": settings.connections(),
@@ -115,6 +114,8 @@ async def reconcile_imports():
 
 
 def install(app: FastAPI) -> None:
+    app.state.accounts = AccountStore(cfg.WEB_UI_DIR)
+    app.include_router(auth.router)
     app.include_router(api)
     app.mount("/ui/static", StaticFiles(directory=STATIC), name="ui-static")
 
@@ -148,5 +149,7 @@ def install(app: FastAPI) -> None:
     async def validation(request: Request, exc: RequestValidationError):
         if not request.url.path.startswith("/ui/api/"):
             return await request_validation_exception_handler(request, exc)
-        # FastAPI includes the submitted API key in its default validation error.
+        # Validation errors can include passwords and API keys.
+        if request.url.path.startswith("/ui/api/auth/"):
+            return JSONResponse(status_code=422, content={"detail": "Check your username and password."})
         return JSONResponse(status_code=422, content={"detail": "Check the address and form values."})

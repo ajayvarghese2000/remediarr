@@ -52,7 +52,7 @@ def snapshot() -> list[dict]:
 
 
 def _save() -> None:
-    if _storage is None or not cfg.WEB_UI_TOKEN:
+    if _storage is None or not cfg.WEB_UI_ENABLED:
         return
 
     try:
@@ -65,7 +65,7 @@ def restore() -> None:
     """Restore the queue and resume tracking outstanding imports."""
     global _storage
 
-    _storage = cfg.WEB_UI_DIR / "web-activity.json" if cfg.WEB_UI_TOKEN else None
+    _storage = cfg.WEB_UI_DIR / "web-activity.json" if cfg.WEB_UI_ENABLED else None
     for row in _waiting():
         recovery.discard(row)
     _rows.clear()

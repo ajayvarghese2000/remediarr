@@ -6,6 +6,7 @@ from app.services import arr_history as H
 from app.services import search_journal
 from app.config import cfg
 from app.services import arr_instances as I
+from app.services.http_client import service_client
 
 log = logging.getLogger("remediarr")
 
@@ -42,7 +43,7 @@ def _client_lazy() -> httpx.AsyncClient:
     # aren't supported yet (not worth the complexity until something needs it).
     global _client
     if _client is None:
-        _client = httpx.AsyncClient(timeout=_instance(0).timeout)
+        _client = service_client(timeout=_instance(0).timeout)
     return _client
 
 async def get_series_by_tvdb(tvdb: int, instance: int = 0) -> Optional[Dict[str, Any]]:
@@ -80,7 +81,7 @@ async def delete_episodefiles(series_id: int, episode_ids: List[int], instance: 
         efid = (by_id.get(eid) or {}).get("episodeFileId")
         if efid:
             file_ids.append(efid)
-    if cfg.WEB_UI_TOKEN and any(
+    if cfg.WEB_UI_ENABLED and any(
         ep.get("episodeFileId") in file_ids and ep.get("id") not in episode_ids for ep in eps
     ):
         raise ValueError("The file includes an episode outside this request.")
